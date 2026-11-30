@@ -130,11 +130,15 @@ says what is missing.
 
 ## Microphone permission
 
-Chromium remembers a microphone grant **per page origin**, and the Harness picks
-a fresh `127.0.0.1` port on every launch — so the origin changes and the browser
-asks again. Within one launch the grant is reused and later clicks start
-instantly. To be asked only once ever, the web server needs a fixed port; that
-is a profile-level setting, not something a plugin can change on its own.
+The permission dialog appears **once per app launch**: the plugin keeps one
+microphone stream for the lifetime of the page and reuses it for every later
+recording, so pressing the microphone again does not ask. Closing the app,
+reloading the page, unplugging the device or changing *Audio input* releases
+the stream, and the next recording asks again.
+
+The same code path runs on macOS, Windows and Linux; only the wording of a
+blocked-permission message differs (System Settings on macOS, Privacy & security
+on Windows, the page's own permission on Linux).
 
 ## Privacy and data flow
 

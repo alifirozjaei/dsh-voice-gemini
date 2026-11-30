@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] — 2026-12-01
+
+### Fixed
+
+- The permission dialog appeared on every microphone click. The plugin now
+  acquires one microphone stream when the first recording starts, keeps it for
+  the lifetime of the page, and reuses it — a desktop shell may ask for every
+  `getUserMedia` call, and reusing the live stream is the only behaviour a page
+  can guarantee on macOS, Windows and Linux alike. Closing the app, reloading,
+  unplugging the device or changing the input in Settings releases it.
+- Failure messages now name the platform's own switch: System Settings →
+  Privacy & Security → Microphone on macOS, Settings → Privacy & security →
+  Microphone on Windows, and the page's own permission on Linux. A device held
+  by another application ("busy") is reported separately, and a missing device
+  points at the input picker.
+
 ## [1.3.0] — 2026-12-01
 
 ### Added
