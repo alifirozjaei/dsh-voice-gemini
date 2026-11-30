@@ -1,0 +1,15 @@
+# dsh-voice-gemini — bundle patch.
+#
+# One Loader row. The Host half registers the authenticated transcription
+# routes; the browser half (`lib/client.js`, declared through `dsh.client`)
+# draws the microphone in the composer tool row and the settings row.
+#
+# A DSH bundle patch replaces the targeted row's whole config, so every key the
+# row owns is restated here. Both fields are `.volatile()`: the settings row
+# writes them through `ctx.configForms` and they take effect without a restart.
+- insert:
+    - id: voice-gemini
+      name: dsh-voice-gemini
+      config:
+        model: gemini-3.5-transcribe-live
+        language: auto

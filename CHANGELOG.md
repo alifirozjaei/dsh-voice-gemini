@@ -1,0 +1,130 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
+adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.3.0] — 2026-12-01
+
+### Added
+
+- An **Audio input** picker in Settings → General. It lists every input device,
+  and a loopback device (BlackHole, Soundflower, an aggregate device) shows up
+  there as well — choosing it transcribes what the machine plays, which is the
+  only way a browser page can hear system audio on macOS. Capture still starts
+  only when the microphone button is pressed; nothing listens in the
+  background.
+- A chosen device bypasses echo cancellation, noise suppression and automatic
+  gain: a loopback carrying music or a call should arrive untouched, while the
+  default microphone keeps the speech processing.
+
+### Changed
+
+- The settings row explains the loopback requirement when no such device is
+  installed, instead of silently offering a picker that cannot do it.
+
+## [1.2.0] — 2026-12-01
+
+### Added
+
+- A live level waveform in the composer row: 28 bars driven by the
+  microphone's RMS history, scrolling right to left, in both modes.
+- Real-time dictation writes into the draft while you speak. The plugin now
+  owns the turn boundaries: the model's own detector is disabled, a segment
+  ends after 320 ms of silence (a natural pause) or at a 7-second cap for
+  unbroken speech, and the model answers that segment immediately. Measured:
+  the phrase for audio at 4.9 s reached the page at 4.9 s, and a 17-second
+  dictation produced three deltas whose assembly equals the final text exactly.
+
+### Changed
+
+- The one-shot models are unchanged by design: they still require the finished
+  recording and answer once.
+
+### Fixed
+
+- `open` was both the session's method and its segment flag, which made
+  `session.open is not a function` at run time.
+
+## [1.1.1] — 2026-12-01
+
+### Fixed
+
+- `session.takeTurns is not a function`: the real-time session's reader was
+  renamed to `takeDelta` but the two live routes still called the old name, so
+  every transcription answered 500. The Host now returns one `delta` string —
+  the exact suffix the page has not appended yet — instead of a turn list.
+- A cold start registered no routes at all: the Host read `ctx.connection`
+  eagerly during activation, before the service existed, and never retried, so
+  every route answered 404 after a restart while the plugin row still showed
+  `active`. Registration now waits for the service with `ctx.inject` and falls
+  back to an eager mount only when the context has no `inject`.
+- Finishing a real-time recording gave up after 700 ms even when no phrase had
+  arrived yet, which turned a whole recording into «no speech was recognised».
+  It now waits for the first answer, and only uses the short beat when text is
+  already in hand.
+- Refusals with no JSON body now name the cause: 404 says the Host is running
+  older plugin code, 401 says the page lost its session. The status payload
+  carries `api: 2`, and the settings row warns when the page is newer than the
+  Host.
+
+## [1.1.0] — 2026-12-01
+
+### Added
+
+- `gemini-3.5-transcribe-live` as the default model, with live dictation: one
+  `bidiGenerateContent` session stays open per recording, the browser streams
+  16 kHz mono PCM in 200 ms slices, and every phrase the model returns is
+  inserted into the draft while the person is still speaking. Four new routes:
+  `live/start`, `live/chunk`, `live/finish`, `live/cancel`; sessions expire
+  after two idle minutes and at most four may be open.
+- The browser capture for that path: AudioContext + ScriptProcessor with
+  drift-free linear resampling, a 200 ms flush cadence, and serialized uploads
+  so phrases arrive in order.
+- The model list offers both transcription models, and the settings row
+  explains the real-time trade-off when a `-live` model is selected.
+- `needsLive()`, `pcmFromWave()`, `mergeTranscript()` and `LiveSession` with
+  tests covering stereo/44.1 kHz conversion, cumulative and incremental
+  fragments, the live status flag, and every real-time route's validation.
+
+### Fixed
+
+- Half-spaces in the transcript: a verbal prefix that the model split with a
+  plain space («می خواهم») or glued to its verb («میخواهم») is restored to the
+  Persian half-space, using a verb-stem whitelist and an exception list so
+  «میدان», «میگو» and «میز» are left alone. Plurals and comparatives are never
+  rewritten.
+- Filled buttons were invisible in the dark theme: the brand token is a light
+  surface there, so white text on it disappeared. The primary and stop buttons
+  now invert the label and base tokens instead.
+- The optional "other model id" field duplicated the selected model; it starts
+  empty with a placeholder now.
+- Error sentences wrap in the composer instead of being clipped to one line.
+
+## [1.0.0] — 2026-12-01
+
+### Added
+
+- A microphone in the composer tool row (`conversation.input.activity`) that
+  records with MediaRecorder, resamples to 16 kHz mono in the browser, and
+  inserts the transcription at the cursor position captured when recording
+  started.
+- Host-side transcription through Gemini (`models/<model>:generateContent` with
+  inline audio), with one automatic retry on a busy or rate-limited answer.
+- `gemini-3.5-transcribe` as the default model; Flash alternatives and a custom
+  model id in the settings row.
+- Settings → General row: API key (stored in the credential store), model,
+  spoken language, spelling hints, and a Test button that checks the key against
+  the model list.
+- Persian-aware prompt that keeps ZWNJ and does not switch the spoken language.
+- Four authenticated Host routes under `/api/voice-gemini`: `status`,
+  `transcribe`, `key`, `test`.
+- Recording limits of 120 seconds and 8 MiB, enforced on the Host before any
+  network call, and a WAV header measurement so the limit is about audio, not
+  bytes guessed from base64.
+- Cancellation on `Esc`, window blur, hidden tab, or conversation switch, so a
+  recording can never land in another draft.
+- Host route tests (`node --test tests/`) and an opt-in live check against
+  Gemini (`tests/live.mjs`).
+
+[1.0.0]: https://github.com/alifirozjaei/dsh-voice-gemini/releases/tag/v1.0.0

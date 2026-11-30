@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Voice input (Gemini)",
+    "description": "Adds a microphone to the composer that records a dictation, transcribes it with Google Gemini using your own free AI Studio key, and inserts the text into the draft. The key stays on the Host, never in the page."
+  }
+}

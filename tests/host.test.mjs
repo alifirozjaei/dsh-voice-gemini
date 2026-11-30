@@ -1,0 +1,338 @@
+/**
+ * Host-half tests: route contract, validation, retry, and prompt shaping.
+ *
+ * Run with: node --test tests/
+ *
+ * No network: the module's `fetch` is replaced per test. The live check against
+ * Gemini lives in tests/live.mjs and is opt-in.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+	apply, buildPrompt, cleanTranscript, decodeAudio, mergeTranscript, needsLive, parseWave, pcmFromWave, readSetting,
+} from '../lib/index.js'
+
+/** Build one mono PCM16 WAV of the given length. */
+function wave(seconds, rate = 16000) {
+	const frames = Math.max(1, Math.floor(seconds * rate))
+	const bytes = new Uint8Array(44 + frames * 2)
+	const view = new DataView(bytes.buffer)
+	const text = (at, value) => { for (let index = 0; index < value.length; index++) bytes[at + index] = value.charCodeAt(index) }
+	text(0, 'RIFF'); view.setUint32(4, bytes.length - 8, true); text(8, 'WAVE'); text(12, 'fmt ')
+	view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true)
+	view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true)
+	view.setUint16(32, 2, true); view.setUint16(34, 16, true)
+	text(36, 'data'); view.setUint32(40, frames * 2, true)
+	for (let index = 0; index < frames; index++) view.setInt16(44 + index * 2, Math.round(Math.sin(index / 12) * 6000), true)
+	return bytes
+}
+
+/** Host context stand-in: a credential store, a route registry, and effects. */
+function harness({ stored = null, config = {}, connected = true } = {}) {
+	const routes = new Map()
+	const state = { key: stored, writes: [], connected, waiting: [] }
+	const credentials = {
+		async resolve() { return state.key === null ? undefined : { value: state.key, source: 'store' } },
+		async describe() { return { configured: state.key !== null, writable: true, masked: state.key === null ? undefined : 'AIza…9xyz' } },
+		async set(_ref, value) { state.key = value; state.writes.push(value) },
+		async unset() { state.key = null; state.writes.push('') },
+	}
+	const connection = { fetch: { register(route) { routes.set(route.path, route); return () => routes.delete(route.path) } } }
+	const ctx = {
+		get(name) {
+			if (name === 'credentials') return credentials
+			if (name === 'connection') return state.connected ? connection : undefined
+			return undefined
+		},
+		effect(register) { const dispose = register(); return () => dispose() },
+		// Cordis re-runs an injected callback once the service appears.
+		inject(names, callback) {
+			const ready = () => names.every(name => ctx.get(name) !== undefined)
+			if (ready()) callback(ctx)
+			else state.waiting.push(() => { if (ready()) callback(ctx) })
+		},
+	}
+	const connect = () => {
+		state.connected = true
+		for (const run of state.waiting.splice(0)) run()
+	}
+	apply(ctx, {
+		model: 'gemini-3.5-transcribe',
+		language: 'auto',
+		context: '',
+		apiKeyRef: 'GEMINI_API_KEY',
+		baseUrl: 'https://generativelanguage.googleapis.com',
+		maxDurationSeconds: 120,
+		maxAudioBytes: 8 * 1024 * 1024,
+		...config,
+	})
+	return { ctx, routes, state, credentials, connect }
+}
+
+/** One POST request for a registered route. */
+function post(path, body) {
+	return new Request(`http://127.0.0.1:60727${path}`, {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: typeof body === 'string' ? body : JSON.stringify(body),
+	})
+}
+
+/** One GET request for a registered route. */
+function get(path) {
+	return new Request(`http://127.0.0.1:60727${path}`)
+}
+
+/** Replace the process fetch for the duration of one callback. */
+async function withFetch(impl, run) {
+	const original = globalThis.fetch
+	globalThis.fetch = impl
+	try {
+		return await run()
+	} finally {
+		globalThis.fetch = original
+	}
+}
+
+test('reads volatile cells and plain values alike', () => {
+	assert.equal(readSetting({ model: 'x' }, 'model', 'y'), 'x')
+	assert.equal(readSetting({ model: { get: () => 'live' } }, 'model', 'y'), 'live')
+	assert.equal(readSetting({}, 'model', 'y'), 'y')
+	assert.equal(readSetting(undefined, 'model', 'y'), 'y')
+})
+
+test('prompt names the pinned language and carries the glossary', () => {
+	const persian = buildPrompt('fa', 'DeepSeek Harness, Vazirmatn')
+	assert.match(persian, /Persian/u)
+	assert.match(persian, /DeepSeek Harness, Vazirmatn/u)
+	assert.match(persian, /ZWNJ|U\+200C/u)
+	const automatic = buildPrompt('auto', '')
+	assert.match(automatic, /language that is spoken/u)
+	assert.doesNotMatch(automatic, /Spell these words/u)
+})
+
+test('measures a PCM WAV by walking its chunks', () => {
+	const measured = parseWave(wave(1.5))
+	assert.ok(measured !== null)
+	assert.ok(Math.abs(measured.seconds - 1.5) < 0.01)
+	assert.equal(parseWave(new Uint8Array(10)), null)
+	assert.equal(parseWave(new TextEncoder().encode('not a wave file at all, definitely not')), null)
+})
+
+test('rejects audio that is not canonical base64', () => {
+	const bytes = wave(0.2)
+	const canonical = Buffer.from(bytes).toString('base64')
+	assert.equal(decodeAudio(canonical, 1024 * 1024).byteLength, bytes.byteLength)
+	assert.throws(() => decodeAudio('not base64 at all!', 1024 * 1024), /canonical|base64/u)
+	assert.throws(() => decodeAudio('', 1024 * 1024), /no audio/u)
+	assert.throws(() => decodeAudio(canonical, 100), /larger than the configured limit/u)
+})
+
+test('cleans quotes and silent answers', () => {
+	assert.equal(cleanTranscript('  "سلام دنیا"  '), 'سلام دنیا')
+	assert.equal(cleanTranscript('(silent)'), '')
+	assert.equal(cleanTranscript('no speech'), '')
+	assert.equal(cleanTranscript(null), '')
+	assert.equal(cleanTranscript('یک\n\n\n\nدو'), 'یک\n\nدو')
+})
+
+test('status route reports an unconfigured host', async () => {
+	const { routes } = harness()
+	assert.equal(routes.has('/api/voice-gemini/status'), true)
+	const answer = await (await routes.get('/api/voice-gemini/status').fetch(get('/api/voice-gemini/status'))).json()
+	assert.equal(answer.ok, true)
+	assert.equal(answer.configured, false)
+	assert.equal(answer.model, 'gemini-3.5-transcribe')
+	assert.equal(answer.maxDurationSeconds, 120)
+})
+
+test('transcribe without a key answers 409 not-configured', async () => {
+	const { routes } = harness()
+	const response = await routes.get('/api/voice-gemini/transcribe').fetch(post('/api/voice-gemini/transcribe', {
+		audioBase64: Buffer.from(wave(0.5)).toString('base64'),
+	}))
+	assert.equal(response.status, 409)
+	assert.equal((await response.json()).code, 'not-configured')
+})
+
+test('key route stores, reports, and clears', async () => {
+	const { routes, state } = harness()
+	const saved = await (await routes.get('/api/voice-gemini/key').fetch(post('/api/voice-gemini/key', { value: ' AIzaTESTKEY1234567890 ' }))).json()
+	assert.equal(saved.configured, true)
+	assert.equal(state.key, 'AIzaTESTKEY1234567890')
+	const cleared = await (await routes.get('/api/voice-gemini/key').fetch(post('/api/voice-gemini/key', { value: '' }))).json()
+	assert.equal(cleared.configured, false)
+	assert.equal(state.key, null)
+
+	const spaces = await routes.get('/api/voice-gemini/key').fetch(post('/api/voice-gemini/key', { value: 'has space in it' }))
+	assert.equal(spaces.status, 400)
+	assert.equal((await spaces.json()).code, 'bad-key')
+})
+
+test('transcribe forwards prompt, model, and audio then returns cleaned text', async () => {
+	const { routes } = harness({ stored: 'AIzaSTOREDKEY1234567890', config: { language: 'fa', context: 'DeepSeek Harness' } })
+	let seen = null
+	const answer = await withFetch(async (url, init) => {
+		seen = { url: String(url), headers: init.headers, body: JSON.parse(init.body) }
+		return new Response(JSON.stringify({
+			candidates: [{ content: { parts: [{ text: '«سلام، این یک آزمایش است.»' }] }, finishReason: 'STOP' }],
+		}), { status: 200, headers: { 'content-type': 'application/json' } })
+	}, async () => {
+		const response = await routes.get('/api/voice-gemini/transcribe').fetch(post('/api/voice-gemini/transcribe', {
+			audioBase64: Buffer.from(wave(1)).toString('base64'),
+		}))
+		return { status: response.status, body: await response.json() }
+	})
+	assert.equal(answer.status, 200)
+	assert.equal(answer.body.text, 'سلام، این یک آزمایش است.')
+	assert.equal(answer.body.audioSeconds, 1)
+	assert.match(seen.url, /gemini-3\.5-transcribe:generateContent$/u)
+	assert.equal(seen.headers['x-goog-api-key'], 'AIzaSTOREDKEY1234567890')
+	const parts = seen.body.contents[0].parts
+	assert.match(parts[0].text, /Persian/u)
+	assert.match(parts[0].text, /DeepSeek Harness/u)
+	assert.equal(parts[1].inline_data.mime_type, 'audio/wav')
+	assert.equal(seen.body.generationConfig.temperature, 0)
+})
+
+test('a busy model is retried once, then succeeds', async () => {
+	const { routes } = harness({ stored: 'AIzaSTOREDKEY1234567890' })
+	let calls = 0
+	const answer = await withFetch(async () => {
+		calls++
+		if (calls === 1) return new Response(JSON.stringify({ error: { message: 'high demand' } }), { status: 503 })
+		return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }), { status: 200 })
+	}, async () => (await routes.get('/api/voice-gemini/transcribe').fetch(post('/api/voice-gemini/transcribe', {
+		audioBase64: Buffer.from(wave(0.4)).toString('base64'),
+	}))).json())
+	assert.equal(calls, 2)
+	assert.equal(answer.text, 'ok')
+})
+
+test('bad audio, overlong audio, and a bad model are refused before the network', async () => {
+	const { routes } = harness({ stored: 'AIzaSTOREDKEY1234567890' })
+	let called = 0
+	await withFetch(async () => { called++; return new Response('{}', { status: 200 }) }, async () => {
+		const notWave = await routes.get('/api/voice-gemini/transcribe').fetch(post('/api/voice-gemini/transcribe', {
+			audioBase64: Buffer.from('this is not audio').toString('base64'),
+		}))
+		assert.equal(notWave.status, 400)
+		assert.equal((await notWave.json()).code, 'bad-audio')
+
+		const tooLong = await routes.get('/api/voice-gemini/transcribe').fetch(post('/api/voice-gemini/transcribe', {
+			audioBase64: Buffer.from(wave(150)).toString('base64'),
+		}))
+		assert.equal(tooLong.status, 413)
+		assert.equal((await tooLong.json()).code, 'too-long')
+
+		const badModel = await routes.get('/api/voice-gemini/transcribe').fetch(post('/api/voice-gemini/transcribe', {
+			audioBase64: Buffer.from(wave(0.3)).toString('base64'),
+			model: '../secrets',
+		}))
+		assert.equal(badModel.status, 400)
+	})
+	assert.equal(called, 0)
+})
+
+test('one bad key from Gemini becomes a 401 auth failure with its sentence', async () => {
+	const { routes } = harness({ stored: 'AIzaSTOREDKEY1234567890' })
+	const response = await withFetch(async () => new Response(JSON.stringify({
+		error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' },
+	}), { status: 400 }), async () => routes.get('/api/voice-gemini/transcribe').fetch(post('/api/voice-gemini/transcribe', {
+		audioBase64: Buffer.from(wave(0.3)).toString('base64'),
+	})))
+	assert.equal(response.status, 401)
+	const body = await response.json()
+	assert.equal(body.code, 'auth')
+	assert.match(body.message, /API key not valid/u)
+})
+
+
+test('recognises the real-time model family', () => {
+	assert.equal(needsLive('gemini-3.5-transcribe-live'), true)
+	assert.equal(needsLive('gemini-3.1-flash-live-preview'), true)
+	assert.equal(needsLive('gemini-3.5-transcribe'), false)
+	assert.equal(needsLive('gemini-3.5-flash'), false)
+})
+
+test('merges cumulative, incremental, and repeated fragments once', () => {
+	assert.equal(mergeTranscript('', 'سلام'), 'سلام')
+	assert.equal(mergeTranscript('سلام', 'سلام دنیا'), 'سلام دنیا')
+	assert.equal(mergeTranscript('سلام ', 'دنیا'), 'سلام دنیا')
+	assert.equal(mergeTranscript('سلام دنیا', 'دنیا'), 'سلام دنیا')
+	assert.equal(mergeTranscript('سلام', ''), 'سلام')
+})
+
+test('converts a stereo 44.1 kHz WAV to the 16 kHz mono the socket wants', () => {
+	const rate = 44100
+	const frames = Math.floor(rate * 0.5)
+	const bytes = new Uint8Array(44 + frames * 4)
+	const view = new DataView(bytes.buffer)
+	const text = (at, value) => { for (let index = 0; index < value.length; index++) bytes[at + index] = value.charCodeAt(index) }
+	text(0, 'RIFF'); view.setUint32(4, bytes.length - 8, true); text(8, 'WAVE'); text(12, 'fmt ')
+	view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 2, true)
+	view.setUint32(24, rate, true); view.setUint32(28, rate * 4, true)
+	view.setUint16(32, 4, true); view.setUint16(34, 16, true)
+	text(36, 'data'); view.setUint32(40, frames * 4, true)
+	for (let frame = 0; frame < frames; frame++) {
+		const value = Math.round(Math.sin(frame / 20) * 8000)
+		view.setInt16(44 + frame * 4, value, true)
+		view.setInt16(44 + frame * 4 + 2, value, true)
+	}
+	const converted = pcmFromWave(bytes)
+	assert.ok(Math.abs(converted.seconds - 0.5) < 0.01)
+	assert.equal(converted.pcm.byteLength, 16000 * 2 * 0.5)
+	assert.equal(pcmFromWave(wave(0.3)).pcm.byteLength, 16000 * 2 * 0.3)
+	assert.throws(() => pcmFromWave(new Uint8Array(50)), /not a PCM WAV/u)
+})
+
+test('status marks a real-time model as live', async () => {
+	const { routes } = harness({ config: { model: 'gemini-3.5-transcribe-live' } })
+	const answer = await (await routes.get('/api/voice-gemini/status').fetch(get('/api/voice-gemini/status'))).json()
+	assert.equal(answer.live, true)
+	assert.equal(answer.model, 'gemini-3.5-transcribe-live')
+})
+
+
+test('real-time routes validate before opening a socket', async () => {
+	const { routes } = harness({ stored: 'AIzaSTOREDKEY1234567890', config: { model: 'gemini-3.5-transcribe' } })
+	assert.equal(routes.has('/api/voice-gemini/live/start'), true)
+
+	const wrongModel = await routes.get('/api/voice-gemini/live/start').fetch(post('/api/voice-gemini/live/start', {
+		model: 'gemini-3.5-transcribe',
+	}))
+	assert.equal(wrongModel.status, 400)
+	assert.equal((await wrongModel.json()).code, 'not-live')
+
+	const noSession = await routes.get('/api/voice-gemini/live/chunk').fetch(post('/api/voice-gemini/live/chunk', {
+		id: 'missing', audioBase64: '',
+	}))
+	assert.equal(noSession.status, 404)
+	assert.equal((await noSession.json()).code, 'no-session')
+
+	const unknown = await routes.get('/api/voice-gemini/live/cancel').fetch(post('/api/voice-gemini/live/cancel', { id: 'missing' }))
+	assert.equal(unknown.status, 200)
+
+	const finishMissing = await routes.get('/api/voice-gemini/live/finish').fetch(post('/api/voice-gemini/live/finish', { id: 'missing' }))
+	assert.equal(finishMissing.status, 404)
+})
+
+
+test('a cold start registers the routes once the connection service appears', () => {
+	const harnessed = harness({ stored: 'AIzaSTOREDKEY1234567890', connected: false })
+	assert.equal(harnessed.routes.size, 0, 'nothing may register before the service exists')
+	harnessed.connect()
+	assert.equal(harnessed.routes.size, 8)
+	for (const path of ['status', 'transcribe', 'key', 'test', 'live/start', 'live/chunk', 'live/finish', 'live/cancel']) {
+		assert.equal(harnessed.routes.has(`/api/voice-gemini/${path}`), true, path)
+	}
+})
+
+
+test('a new phrase is joined with the separator the caller asks for', () => {
+	assert.equal(mergeTranscript('', 'سلام', ' '), 'سلام')
+	assert.equal(mergeTranscript('سلام', 'دنیا', ' '), 'سلام دنیا')
+	assert.equal(mergeTranscript('سلام', 'سلام دنیا', ' '), 'سلام دنیا')
+	assert.equal(mergeTranscript('سلام دنیا', 'دنیا', ' '), 'سلام دنیا')
+	assert.equal(mergeTranscript('سلام', 'دنیا'), 'سلامدنیا')
+})

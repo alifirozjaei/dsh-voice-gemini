@@ -1,0 +1,65 @@
+{
+  "name": "dsh-voice-gemini",
+  "version": "1.3.0",
+  "description": "Voice input for DeepSeek Harness powered by Google's Gemini API: a microphone in the composer that records, transcribes with a free AI Studio key, and inserts the text into the draft.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "README.fa.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "license": "MIT",
+  "author": "Ali L Firozjaei",
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "voice-input",
+    "speech-to-text",
+    "dictation",
+    "gemini",
+    "google-ai-studio",
+    "persian"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alifirozjaei/dsh-voice-gemini.git"
+  },
+  "homepage": "https://github.com/alifirozjaei/dsh-voice-gemini#readme",
+  "bugs": {
+    "url": "https://github.com/alifirozjaei/dsh-voice-gemini/issues"
+  }
+}
