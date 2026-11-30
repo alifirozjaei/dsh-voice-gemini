@@ -24,7 +24,8 @@
     "README.md",
     "README.fa.md",
     "CHANGELOG.md",
-    "LICENSE"
+    "LICENSE",
+    "assets"
   ],
   "license": "MIT",
   "author": "Ali L Firozjaei",
