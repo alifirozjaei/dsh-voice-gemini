@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.3] — 2026-12-01
+
+### Fixed
+
+- The **Audio input** list stayed empty, so the picker could only offer the
+  default device. Chromium hides the names and ids of audio inputs until the
+  origin holds a microphone grant, and the list was read once when the panel
+  mounted — before any grant existed. It is now re-read after every successful
+  microphone open and on `devicechange`, and an empty list explains why.
+- Choosing a device could do nothing when the Host could not store the value
+  (an older Host without the `inputDevice` field). The choice now applies for
+  the page immediately, with a note that a restart makes it permanent.
+- A stored device id that no longer exists (Chromium rotates ids, a device is
+  unplugged) fell back to an error; it now falls back to the default input and
+  says so in the console.
+
 ## [1.3.2] — 2026-12-01
 
 ### Added
