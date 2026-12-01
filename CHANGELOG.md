@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] — 2026-12-01
+
+### Added
+
+- The chosen audio input is stored in the plugin's own file
+  (`<harness home>/voice-gemini.json`) through a `POST /device` route, instead
+  of the settings form. A Host whose projected config schema lacks the field
+  cannot accept a form write, which is why the picker reported that the Host
+  could not store the input; this file survives restarts regardless.
+- A choice the Host still refuses stays visible in the picker and applies for
+  the page, so the selection never silently snaps back.
+
 ## [1.3.3] — 2026-12-01
 
 ### Fixed

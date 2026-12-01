@@ -7,6 +7,9 @@
  * Gemini lives in tests/live.mjs and is opt-in.
  */
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import {
 	apply, buildPrompt, cleanTranscript, decodeAudio, mergeTranscript, needsLive, parseWave, pcmFromWave, readSetting,
@@ -322,8 +325,8 @@ test('a cold start registers the routes once the connection service appears', ()
 	const harnessed = harness({ stored: 'AIzaSTOREDKEY1234567890', connected: false })
 	assert.equal(harnessed.routes.size, 0, 'nothing may register before the service exists')
 	harnessed.connect()
-	assert.equal(harnessed.routes.size, 8)
-	for (const path of ['status', 'transcribe', 'key', 'test', 'live/start', 'live/chunk', 'live/finish', 'live/cancel']) {
+	assert.equal(harnessed.routes.size, 9)
+	for (const path of ['status', 'transcribe', 'key', 'test', 'device', 'live/start', 'live/chunk', 'live/finish', 'live/cancel']) {
 		assert.equal(harnessed.routes.has(`/api/voice-gemini/${path}`), true, path)
 	}
 })
@@ -335,4 +338,31 @@ test('a new phrase is joined with the separator the caller asks for', () => {
 	assert.equal(mergeTranscript('سلام', 'سلام دنیا', ' '), 'سلام دنیا')
 	assert.equal(mergeTranscript('سلام دنیا', 'دنیا', ' '), 'سلام دنیا')
 	assert.equal(mergeTranscript('سلام', 'دنیا'), 'سلامدنیا')
+})
+
+
+test('the chosen input survives in the plugin file, not the config schema', async () => {
+	const previous = process.env.DSH_HOME
+	const directory = await mkdtemp(join(tmpdir(), 'voice-gemini-prefs-'))
+	process.env.DSH_HOME = directory
+	try {
+		const { routes } = harness()
+		const saved = await (await routes.get('/api/voice-gemini/device').fetch(post('/api/voice-gemini/device', { deviceId: 'device-abc' }))).json()
+		assert.equal(saved.ok, true)
+		assert.equal(saved.inputDevice, 'device-abc')
+
+		// A later status reads the file back, which is what a restart does.
+		const later = await (await routes.get('/api/voice-gemini/status').fetch(get('/api/voice-gemini/status'))).json()
+		assert.equal(later.inputDevice, 'device-abc')
+
+		const cleared = await (await routes.get('/api/voice-gemini/device').fetch(post('/api/voice-gemini/device', { deviceId: '' }))).json()
+		assert.equal(cleared.inputDevice, '')
+
+		const invalid = await routes.get('/api/voice-gemini/device').fetch(post('/api/voice-gemini/device', { deviceId: 'bad\nvalue' }))
+		assert.equal(invalid.status, 400)
+	} finally {
+		if (previous === undefined) delete process.env.DSH_HOME
+		else process.env.DSH_HOME = previous
+		await rm(directory, { recursive: true, force: true })
+	}
 })
