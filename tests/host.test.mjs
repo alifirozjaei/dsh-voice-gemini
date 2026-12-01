@@ -394,6 +394,13 @@ test('model, language and hints are saved to the preferences file too', async ()
 		const bad = await routes.get('/api/voice-gemini/prefs').fetch(post('/api/voice-gemini/prefs', { language: 'Klingon!' }))
 		assert.equal(bad.status, 400)
 
+		const silence = await (await routes.get('/api/voice-gemini/prefs').fetch(post('/api/voice-gemini/prefs', { silenceStopSeconds: 15 }))).json()
+		assert.equal(silence.silenceStopSeconds, 15)
+		const tooLong = await routes.get('/api/voice-gemini/prefs').fetch(post('/api/voice-gemini/prefs', { silenceStopSeconds: 500 }))
+		assert.equal(tooLong.status, 400)
+		const off = await (await routes.get('/api/voice-gemini/prefs').fetch(post('/api/voice-gemini/prefs', { silenceStopSeconds: 0 }))).json()
+		assert.equal(off.silenceStopSeconds, 0)
+
 		const hold = await (await routes.get('/api/voice-gemini/prefs').fetch(post('/api/voice-gemini/prefs', { holdMic: true }))).json()
 		assert.equal(hold.holdMic, true)
 		const released = await (await routes.get('/api/voice-gemini/prefs').fetch(post('/api/voice-gemini/prefs', { holdMic: false }))).json()

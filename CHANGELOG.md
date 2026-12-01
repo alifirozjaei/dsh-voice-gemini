@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] — 2026-12-01
+
+### Added
+
+- **Auto-stop after silence.** A recording ends by itself when nobody has
+  spoken for the configured time (8 seconds by default, 5/8/15/30 or off, in
+  Settings → General → Voice input). The level meter decides: anything above
+  the speech floor restarts the countdown, quiet below it counts as silence.
+  The microphone is then released like any other finished recording, so an
+  abandoned dictation no longer keeps the device busy.
+- The limit is stored in the plugin's preferences file next to the other
+  settings, validated on the Host (an integer from 0 to 120), and reported in
+  `/status`.
+
 ## [1.6.0] — 2026-12-01
 
 ### Changed
