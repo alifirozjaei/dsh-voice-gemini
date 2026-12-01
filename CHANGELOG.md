@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] — 2026-12-01
+
+### Changed
+
+- The microphone is **released right after each dictation** instead of staying
+  reserved for the page lifetime. Holding the device is now an explicit choice:
+  a *Keep the microphone open between dictations* switch in the settings row,
+  off by default.
+- A *Permission* line reports what the browser says about this page's
+  microphone grant — `granted`, `asks on the next recording`, or `blocked` —
+  which separates a prompt caused by the page's own permission from one caused
+  by the desktop shell.
+
 ## [1.5.0] — 2026-12-01
 
 ### Changed

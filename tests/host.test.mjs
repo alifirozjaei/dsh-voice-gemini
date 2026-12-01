@@ -393,6 +393,11 @@ test('model, language and hints are saved to the preferences file too', async ()
 
 		const bad = await routes.get('/api/voice-gemini/prefs').fetch(post('/api/voice-gemini/prefs', { language: 'Klingon!' }))
 		assert.equal(bad.status, 400)
+
+		const hold = await (await routes.get('/api/voice-gemini/prefs').fetch(post('/api/voice-gemini/prefs', { holdMic: true }))).json()
+		assert.equal(hold.holdMic, true)
+		const released = await (await routes.get('/api/voice-gemini/prefs').fetch(post('/api/voice-gemini/prefs', { holdMic: false }))).json()
+		assert.equal(released.holdMic, false)
 	} finally {
 		if (previous === undefined) delete process.env.DSH_HOME
 		else process.env.DSH_HOME = previous
