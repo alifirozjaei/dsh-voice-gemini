@@ -325,8 +325,8 @@ test('a cold start registers the routes once the connection service appears', ()
 	const harnessed = harness({ stored: 'AIzaSTOREDKEY1234567890', connected: false })
 	assert.equal(harnessed.routes.size, 0, 'nothing may register before the service exists')
 	harnessed.connect()
-	assert.equal(harnessed.routes.size, 9)
-	for (const path of ['status', 'transcribe', 'key', 'test', 'device', 'live/start', 'live/chunk', 'live/finish', 'live/cancel']) {
+	assert.equal(harnessed.routes.size, 10)
+	for (const path of ['status', 'transcribe', 'key', 'test', 'device', 'prefs', 'live/start', 'live/chunk', 'live/finish', 'live/cancel']) {
 		assert.equal(harnessed.routes.has(`/api/voice-gemini/${path}`), true, path)
 	}
 })
@@ -360,6 +360,39 @@ test('the chosen input survives in the plugin file, not the config schema', asyn
 
 		const invalid = await routes.get('/api/voice-gemini/device').fetch(post('/api/voice-gemini/device', { deviceId: 'bad\nvalue' }))
 		assert.equal(invalid.status, 400)
+	} finally {
+		if (previous === undefined) delete process.env.DSH_HOME
+		else process.env.DSH_HOME = previous
+		await rm(directory, { recursive: true, force: true })
+	}
+})
+
+
+test('model, language and hints are saved to the preferences file too', async () => {
+	const previous = process.env.DSH_HOME
+	const directory = await mkdtemp(join(tmpdir(), 'voice-gemini-prefs2-'))
+	process.env.DSH_HOME = directory
+	try {
+		const { routes } = harness({ config: { model: 'gemini-3.5-transcribe', language: 'auto' } })
+		const saved = await (await routes.get('/api/voice-gemini/prefs').fetch(post('/api/voice-gemini/prefs', {
+			language: 'fa', context: 'DeepSeek Harness',
+		}))).json()
+		assert.equal(saved.ok, true)
+		assert.equal(saved.language, 'fa')
+		assert.equal(saved.context, 'DeepSeek Harness')
+
+		const later = await (await routes.get('/api/voice-gemini/status').fetch(get('/api/voice-gemini/status'))).json()
+		assert.equal(later.language, 'fa')
+		assert.equal(later.context, 'DeepSeek Harness')
+
+		const model = await (await routes.get('/api/voice-gemini/prefs').fetch(post('/api/voice-gemini/prefs', {
+			model: 'gemini-3.5-transcribe-live',
+		}))).json()
+		assert.equal(model.model, 'gemini-3.5-transcribe-live')
+		assert.equal(model.live, true)
+
+		const bad = await routes.get('/api/voice-gemini/prefs').fetch(post('/api/voice-gemini/prefs', { language: 'Klingon!' }))
+		assert.equal(bad.status, 400)
 	} finally {
 		if (previous === undefined) delete process.env.DSH_HOME
 		else process.env.DSH_HOME = previous

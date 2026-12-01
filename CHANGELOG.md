@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] — 2026-12-01
+
+### Changed
+
+- Every adjustable setting — model, language, spelling hints and audio input —
+  is now saved through `POST /api/voice-gemini/prefs` into the plugin's own
+  `<harness home>/voice-gemini.json`, and the settings panel reads those values
+  back from `/status`. The Host's projected configuration form refused these
+  writes ("the host did not accept that value"), which is why the language
+  stayed on Automatic and the model could not be changed.
+- The pickers are no longer disabled when that configuration form reports
+  itself read-only, since they no longer write through it.
+- Validation lives on the Host: a model id must match the model pattern, a
+  language must be `auto` or a short code, a hint line is capped at 600
+  characters, and a device id is capped at 256.
+
 ## [1.4.1] — 2026-12-01
 
 ### Fixed
