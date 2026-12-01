@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.1] — 2026-12-01
+
+### Fixed
+
+- The real-time capture now runs on a clone of the cached microphone stream
+  instead of the stream itself: the two capture kinds no longer share track
+  state, so a recording can release its copy while the cached stream stays
+  usable for the next one.
+- The composer row reports how many phrases the real-time model has returned
+  (`listening`, then `2 phrases`), and the console logs each session opening and
+  each delta, so a silent live session can be traced without guessing.
+
 ## [1.4.0] — 2026-12-01
 
 ### Added
