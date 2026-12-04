@@ -5,11 +5,11 @@
 # draws the microphone in the composer tool row and the settings row.
 #
 # A DSH bundle patch replaces the targeted row's whole config, so every key the
-# row owns is restated here. Both fields are `.volatile()`: the settings row
-# writes them through `ctx.configForms` and they take effect without a restart.
+# row sets defaults here. The Host stores runtime edits in voice-gemini.json.
 - insert:
     - id: voice-gemini
       name: dsh-voice-gemini
       config:
         model: gemini-3.5-transcribe-live
         language: auto
+        targetLanguage: en

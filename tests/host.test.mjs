@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
-	apply, buildPrompt, cleanTranscript, decodeAudio, mergeTranscript, needsLive, parseWave, pcmFromWave, readSetting,
+	apply, buildPrompt, cleanTranscript, decodeAudio, LiveSession, mergeTranscript, needsLive, parseWave, pcmFromWave, readSetting,
 } from '../lib/index.js'
 
 /** Build one mono PCM16 WAV of the given length. */
@@ -31,7 +31,7 @@ function wave(seconds, rate = 16000) {
 }
 
 /** Host context stand-in: a credential store, a route registry, and effects. */
-function harness({ stored = null, config = {}, connected = true } = {}) {
+function harness({ stored = null, config = {}, connected = true, services = {} } = {}) {
 	const routes = new Map()
 	const state = { key: stored, writes: [], connected, waiting: [] }
 	const credentials = {
@@ -45,7 +45,7 @@ function harness({ stored = null, config = {}, connected = true } = {}) {
 		get(name) {
 			if (name === 'credentials') return credentials
 			if (name === 'connection') return state.connected ? connection : undefined
-			return undefined
+			return services[name]
 		},
 		effect(register) { const dispose = register(); return () => dispose() },
 		// Cordis re-runs an injected callback once the service appears.
@@ -325,8 +325,8 @@ test('a cold start registers the routes once the connection service appears', ()
 	const harnessed = harness({ stored: 'AIzaSTOREDKEY1234567890', connected: false })
 	assert.equal(harnessed.routes.size, 0, 'nothing may register before the service exists')
 	harnessed.connect()
-	assert.equal(harnessed.routes.size, 10)
-	for (const path of ['status', 'transcribe', 'key', 'test', 'device', 'prefs', 'live/start', 'live/chunk', 'live/finish', 'live/cancel']) {
+	assert.equal(harnessed.routes.size, 16)
+	for (const path of ['status', 'transcribe', 'key', 'test', 'device', 'prefs', 'live/start', 'live/chunk', 'live/finish', 'live/cancel', 'system/start', 'system/read', 'system/stop', 'command', 'meeting/summary', 'shortcut/listen']) {
 		assert.equal(harnessed.routes.has(`/api/voice-gemini/${path}`), true, path)
 	}
 })
@@ -410,4 +410,258 @@ test('model, language and hints are saved to the preferences file too', async ()
 		else process.env.DSH_HOME = previous
 		await rm(directory, { recursive: true, force: true })
 	}
+})
+
+test('translation asks for destination-only output and stays off for old clients', () => {
+	const prompt = buildPrompt('fa', 'DeepSeek Harness', { targetLanguage: 'en', punctuation: true })
+	assert.match(prompt, /Translate everything spoken into English/u)
+	assert.match(prompt, /only the translated text/u)
+	assert.match(prompt, /no quotes, headings, language labels, tags, or commentary/u)
+	assert.match(prompt, /DeepSeek Harness/u)
+	assert.doesNotMatch(buildPrompt('fa', ''), /Translate everything/u)
+	assert.doesNotMatch(buildPrompt('fa', '', { targetLanguage: '__proto__' }), /Translate everything/u)
+	assert.equal(cleanTranscript('<translation>Hello.</translation>', { translated: true }), 'Hello.')
+})
+
+async function withTemporaryPrefs(run) {
+	const home = await mkdtemp(join(tmpdir(), 'dvg-test-'))
+	const previous = process.env.DSH_HOME
+	process.env.DSH_HOME = home
+	try { return await run() } finally {
+		if (previous === undefined) delete process.env.DSH_HOME
+		else process.env.DSH_HOME = previous
+		await rm(home, { recursive: true, force: true })
+	}
+}
+
+function callRoute(routes, suffix, body) {
+	const path = `/api/voice-gemini/${suffix}`
+	return routes.get(path).fetch(body === undefined ? get(path) : post(path, body))
+}
+
+function geminiAnswer(text) {
+	return Response.json({ candidates: [{ content: { parts: [{ text: 'internal plan', thought: true }, { text }] } }] })
+}
+
+test('translation settings persist and translate on the generation model', async () => {
+	await withTemporaryPrefs(async () => {
+		const { routes } = harness({ stored: 'test-key', config: { model: 'gemini-3.5-transcribe-live' } })
+		const rejected = await callRoute(routes, 'prefs', { targetLanguage: 'auto' })
+		assert.equal(rejected.status, 400)
+		const writes = await Promise.all([
+			callRoute(routes, 'prefs', { targetLanguage: 'tr' }),
+			callRoute(routes, 'prefs', { context: 'DeepSeek Harness', noiseGate: true, noiseThreshold: 0.03 }),
+		])
+		assert.ok(writes.every(reply => reply.ok))
+		const status = await (await callRoute(routes, 'status')).json()
+		assert.equal(status.targetLanguage, 'tr')
+		assert.equal(status.noiseThreshold, 0.03)
+		assert.equal(status.context, 'DeepSeek Harness')
+		await withFetch(async (url, init) => {
+			assert.match(String(url), /gemini-3\.6-flash:generateContent$/u)
+			assert.match(JSON.parse(init.body).contents[0].parts[0].text, /Translate everything spoken into Turkish/u)
+			return geminiAnswer('Translation: Merhaba!')
+		}, async () => {
+			const result = await (await callRoute(routes, 'transcribe', { ...audioBody(), translate: true })).json()
+			assert.equal(result.text, 'Merhaba!')
+		})
+	})
+})
+
+function audioBody(seconds = 1) {
+	return { audioBase64: Buffer.from(wave(seconds)).toString('base64') }
+}
+
+test('voice commands use one-time confirmation and the exact DSH workspace tool', async () => {
+	await withTemporaryPrefs(async () => {
+		const agent = { id: 'test-session' }
+		const calls = []
+		const { routes } = harness({
+			stored: 'test-key',
+			services: {
+				agents: { get: id => id === agent.id ? agent : undefined },
+				tools: { async execute(input) {
+					calls.push(input)
+					return { results: [{ callId: input.calls[0].id, result: {
+						isError: false, value: { exitCode: 0 }, content: [{ type: 'text', text: 'All tests passed' }],
+					} }] }
+				} },
+			},
+		})
+		await withFetch(async () => geminiAnswer('تست‌ها را اجرا کن.'), async () => {
+			const dictation = await (await callRoute(routes, 'transcribe', audioBody())).json()
+			assert.equal(dictation.command, undefined)
+			const body = { ...audioBody(), mode: 'command', sessionId: agent.id }
+			const pending = await (await callRoute(routes, 'transcribe', body)).json()
+			assert.equal(pending.command.action, 'test')
+			assert.equal(calls.length, 0)
+			const other = await callRoute(routes, 'command', { token: pending.command.token, sessionId: 'other', confirmed: true })
+			assert.equal(other.status, 409)
+			const confirm = { token: pending.command.token, sessionId: agent.id, confirmed: true }
+			const result = await (await callRoute(routes, 'command', confirm)).json()
+			assert.match(result.output, /All tests passed/u)
+			assert.equal(calls[0].agent, agent)
+			assert.equal(calls[0].calls[0].name, 'bash')
+			assert.equal(JSON.parse(calls[0].calls[0].arguments).command, 'npm test')
+			assert.equal((await callRoute(routes, 'command', confirm)).status, 409)
+			assert.equal(calls.length, 1)
+			const next = await (await callRoute(routes, 'transcribe', body)).json()
+			const cancel = { token: next.command.token, sessionId: agent.id }
+			assert.ok((await callRoute(routes, 'command', { ...cancel, cancel: true })).ok)
+			assert.equal((await callRoute(routes, 'command', { ...cancel, confirmed: true })).status, 409)
+			assert.equal(calls.length, 1)
+		})
+	})
+})
+
+test('literal command words stay text unless text commands are enabled', async () => {
+	await withTemporaryPrefs(async () => {
+		const { routes } = harness({ stored: 'test-key' })
+		await withFetch(async () => geminiAnswer('خط جدید'), async () => {
+			assert.equal((await (await callRoute(routes, 'transcribe', audioBody())).json()).edit, null)
+			await callRoute(routes, 'prefs', { textCommands: true })
+			assert.equal((await (await callRoute(routes, 'transcribe', audioBody())).json()).edit, '\n')
+			const translated = await (await callRoute(routes, 'transcribe', { ...audioBody(), translate: true })).json()
+			assert.equal(translated.edit, null)
+		})
+		await withFetch(async () => geminiAnswer('send'), async () => {
+			const result = await (await callRoute(routes, 'transcribe', audioBody())).json()
+			assert.equal(result.command.action, 'send')
+			assert.equal(result.command.token, undefined)
+		})
+	})
+})
+
+test('the fallback model is used for model availability, with the original audio and glossary', async () => {
+	await withTemporaryPrefs(async () => {
+		const { routes } = harness({ stored: 'test-key' })
+		await callRoute(routes, 'prefs', { fallbackModel: 'gemini-3.5-flash-lite', context: 'Vazirmatn', punctuation: true })
+		const requests = []
+		await withFetch(async (url, init) => {
+			requests.push({ url: String(url), body: init.body })
+			return requests.length === 1 ? Response.json({}, { status: 404 }) : geminiAnswer('Vazirmatn !')
+		}, async () => {
+			const result = await (await callRoute(routes, 'transcribe', audioBody())).json()
+			assert.equal(result.text, 'Vazirmatn!')
+			assert.equal(result.model, 'gemini-3.5-flash-lite')
+			assert.equal(result.fallbackFrom, 'gemini-3.5-transcribe')
+			assert.equal(requests[0].body, requests[1].body)
+			assert.match(requests[1].body, /Vazirmatn/u)
+		})
+	})
+})
+
+test('meeting summaries use the active DSH model with no tools or conversation history', async () => {
+	const agent = { model: { current: () => ({ provider: 'deepseek', model: 'selected-model' }) } }
+	const { routes } = harness({ services: {
+		agents: { get: id => id === 'meeting-session' ? agent : undefined },
+		llm: { async *stream(options) {
+			assert.equal(options.provider, 'deepseek')
+			assert.equal(options.model, 'selected-model')
+			assert.deepEqual(options.tools, [])
+			assert.equal(options.messages.length, 1)
+			assert.match(options.system, /timestamps/u)
+			assert.equal(JSON.parse(options.messages[0].content[0].text), '**[00:00–00:07]** We approved the design.')
+			yield { type: 'text-delta', index: 0, text: '## Decisions\n' }
+			yield { type: 'block-end', index: 0, block: { type: 'text', text: '## Decisions\n- Design approved (00:00).' } }
+			yield { type: 'finish', reason: { kind: 'stop' } }
+		} },
+	} })
+	const response = await callRoute(routes, 'meeting/summary', {
+		sessionId: 'meeting-session', markdown: '**[00:00–00:07]** We approved the design.',
+	})
+	assert.equal(response.status, 200)
+	assert.equal((await response.json()).summary, '## Decisions\n- Design approved (00:00).')
+})
+
+test('system audio leases reject stale capture identifiers', async () => {
+	const { routes } = harness()
+	assert.equal((await callRoute(routes, 'system/read', { id: 'missing' })).status, 409)
+	assert.equal((await callRoute(routes, 'system/stop', { id: 'missing' })).status, 200)
+})
+
+test('live Gemini uses dedicated glossary fields and one manual end signal', async () => {
+	const OriginalSocket = globalThis.WebSocket
+	const frames = []
+	class FakeSocket extends EventTarget {
+		readyState = 1
+		bufferedAmount = 0
+
+		constructor() {
+			super()
+			queueMicrotask(() => this.dispatchEvent(new Event('open')))
+		}
+
+		message(content) {
+			this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(content) }))
+		}
+
+		send(encoded) {
+			const frame = JSON.parse(encoded)
+			frames.push(frame)
+			if (frame.setup) queueMicrotask(() => this.message({ setupComplete: {} }))
+			if (frame.realtimeInput?.activityEnd) queueMicrotask(() => {
+				this.message({ serverContent: { inputTranscription: { text: 'Vazirmatn !' }, turnComplete: true } })
+			})
+		}
+
+		close() { this.readyState = 3 }
+	}
+	globalThis.WebSocket = FakeSocket
+	try {
+		const session = await new LiveSession({
+			baseUrl: 'https://gemini.example', apiKey: 'secret', model: 'gemini-3.5-transcribe-live',
+			language: 'fa', context: 'Vazirmatn، DeepSeek Harness', punctuation: true, manualSegments: true,
+		}).open()
+		session.push(pcmFromWave(wave(0.5)).pcm)
+		assert.equal(await session.finish(700), 'Vazirmatn!')
+		assert.deepEqual(frames[0].setup.inputAudioTranscription, {
+			mode: 'VERBATIM', languageCodes: ['fa-IR'], customVocabulary: ['Vazirmatn', 'DeepSeek Harness'],
+		})
+		assert.deepEqual(frames[0].setup.generationConfig.responseModalities, ['TEXT'])
+		assert.equal(frames.filter(frame => frame.realtimeInput?.activityEnd).length, 1)
+		assert.equal(frames.some(frame => frame.realtimeInput?.audioStreamEnd), false)
+	} finally { globalThis.WebSocket = OriginalSocket }
+})
+
+test('explain diff reads Git through DSH and passes the result as notes data', async () => {
+	const agent = { model: { current: () => ({ provider: 'deepseek', model: 'selected-model' }) } }
+	const { routes } = harness({
+		stored: 'test-key',
+		services: {
+			agents: { get: () => agent },
+			tools: { async execute({ calls }) {
+				assert.equal(calls[0].name, 'bash')
+				assert.equal(JSON.parse(calls[0].arguments).command, 'git diff --no-ext-diff --no-textconv HEAD --')
+				return { results: [{ callId: calls[0].id, result: {
+					isError: false, value: { exitCode: 0, stdout: { text: 'diff --git a/index.js b/index.js' } },
+				} }] }
+			} },
+			llm: { async *stream(options) {
+				assert.equal(options.messages[0].content[0].text, '"diff --git a/index.js b/index.js"')
+				assert.deepEqual(options.tools, [])
+				yield { type: 'text-delta', index: 0, text: 'The change affects index.js.' }
+				yield { type: 'finish', reason: { kind: 'stop' } }
+			} },
+		},
+	})
+	await withFetch(async () => geminiAnswer('این دیف را توضیح بده.'), async () => {
+		const sessionId = 'diff-workspace'
+		const recorded = await callRoute(routes, 'transcribe', { ...audioBody(), mode: 'command', sessionId })
+		const { command } = await recorded.json()
+		assert.equal(command.action, 'diff')
+		const response = await callRoute(routes, 'command', { token: command.token, sessionId, confirmed: true })
+		assert.equal((await response.json()).output, 'The change affects index.js.')
+	})
+})
+
+test('system-wide shortcuts require the explicit system preference', async () => {
+	await withTemporaryPrefs(async () => {
+		const { routes } = harness()
+		assert.equal((await callRoute(routes, 'shortcut/listen', {})).status, 409)
+		assert.equal((await callRoute(routes, 'prefs', { shortcutScope: 'background' })).status, 400)
+		const settings = await (await callRoute(routes, 'prefs', { shortcutMode: 'hold', shortcutScope: 'system' })).json()
+		assert.equal(settings.shortcutScope, 'system')
+		assert.equal(settings.shortcutMode, 'hold')
+	})
 })
