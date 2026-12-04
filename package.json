@@ -1,6 +1,6 @@
 {
   "name": "dsh-voice-gemini",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Voice input for DeepSeek Harness with Gemini dictation and translation, voice commands, system audio capture, and timestamped meeting notes.",
   "type": "module",
   "main": "lib/index.js",
