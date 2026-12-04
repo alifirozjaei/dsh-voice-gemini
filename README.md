@@ -1,197 +1,155 @@
 # dsh-voice-gemini
 
-Voice input for **DeepSeek Harness**, powered by Google's Gemini API.
+Voice input for DeepSeek Harness, powered by Gemini. Use the composer to dictate,
+translate, issue a supported voice command, or turn a recording into meeting
+notes.
 
-A microphone appears in the composer tool row. Press it, speak, press stop: the
-recording is transcribed and the text lands in your draft, ready to edit before
-you send. Nothing is submitted for you.
+## Install and configure
 
-It replaces the experimental local SenseVoice bundle with a cloud model, so it
-needs no model download, no Python, and no gigabytes of disk — only a free API
-key from Google AI Studio.
+1. In the DSH profile, install `dsh-voice-gemini`. For a local checkout, use
+   **Plugins → Add plugin** and select its directory.
+2. Enable **Voice input (Gemini)** and reload the page. Restart the Host when
+   upgrading from a version that exposes an older Voice Gemini API.
+3. Go to **Settings → General → Voice input (Gemini) → Configure**. Save a
+   [Google AI Studio key](https://aistudio.google.com/) and use **Test** to
+   check access to the configured model. An existing `GEMINI_API_KEY` environment
+   variable also works.
 
-## What it does
+The plugin targets the DSH 0.2 composer. The default real-time mode requires a
+Host with a WebSocket client. A one-shot model works with Node 20.3 or later.
 
-- **Dictate into the draft.** The microphone sits beside the model selector.
-  While recording it expands into a live row: elapsed time, input level, stop,
-  cancel. Stop transcribes and inserts at the cursor position captured when you
-  started recording — so typing during a slow request does not move the text.
-- **Keeps the API key on the Host.** The browser records and posts audio; the
-  Host calls Gemini. The key is stored in the credential file
-  (`~/.dsh/.credentials.yaml`), never in the page and never in the profile YAML.
-- **Writes while you speak.** The default real-time model returns each phrase
-  when you pause, and the phrase is inserted into the draft right then — you can
-  keep talking, or edit what already arrived. The last phrases land when you
-  press stop.
-- **Persian-aware prompt.** The transcription prompt asks the model to keep
-  Persian half-spaces (ZWNJ, U+200C) and to leave the spoken language alone.
-  Mixed Persian/English dictation keeps both.
-- **Editable settings.** Settings → General → **Voice input (Gemini)** holds the
-  key, the model, the language, and optional spelling hints. Changes apply
-  without restarting.
-- **No silent failures.** Every failure has a sentence: bad key, rate limit,
-  busy model, refused microphone permission, no speech, unreachable Host.
+## Dictation and translation
 
-## Requirements
+Place the cursor in the draft and select **Dictation**. Press the microphone,
+speak, and press **Stop**. The default live model inserts phrases as they
+arrive. A one-shot result uses the selection and revision captured when recording
+started. If the draft no longer accepts that revision, use **Insert** or **Copy**
+in the recording row.
 
-| | |
+To speak Persian, Arabic, Turkish, Chinese, or another language and write in a
+different language, choose the target in settings and turn on **Translate to** in
+the composer. The plug-in sends the finished recording through Gemini's
+one-shot generation path with Gemini 3.6 Flash and inserts the translated text. Toggling translation
+off returns to regular dictation.
+
+**Ctrl+Shift+F9** can be enabled in settings for **Hold to talk** or **Toggle
+recording**. By default the shortcut works when the DSH composer has focus.
+For background use, select **System-wide** under **Shortcut scope** and arm
+**System shortcut** in the composer for the conversation you want to use.
+The current Host registers the hotkey, so system-wide use requires DSH to run
+on the same desktop where you press the key. macOS and Windows register the
+combo with the OS. On Linux, use a desktop with the Global Shortcuts portal
+and system Python with PyGObject, and approve or edit the binding in the
+desktop's dialog. On X11 or Wayland sessions without that portal, use the
+composer shortcut.
+
+Release F9 to finish in hold mode. Escape in the composer cancels a recording
+or review. Switching conversations cancels recording and disarms the system
+shortcut. Only recordings started by the armed system shortcut can continue
+when the DSH window loses focus.
+
+Enable **Spoken text commands** to say a standalone “new line”, “comma”, or
+“send” in Dictation. For example, «خط جدید»، «ویرگول»، and «ارسال» work in
+Persian. The send action requires **Confirm** and checks that the draft revision
+still matches. Text commands apply to regular dictation.
+
+## Voice commands
+
+Choose **Command** before recording. Each recording can contain one of the
+listed commands. The confirmation shows the exact proposed action. Press
+**Enter** on **Confirm** to run it, or **Escape** to cancel. A tool request stays
+in the active DSH workspace and respects DSH's tool policies.
+
+| English | Persian | Action |
+|---|---|---|
+| Run the tests | تست‌ها را اجرا کن | Run `npm test` through the DSH Bash tool |
+| Explain this diff | این دیف را توضیح بده | Read tracked changes with the DSH Bash tool and explain them using the conversation's DSH model |
+| Explain this file | این فایل را توضیح بده | Ask the current DSH conversation to explain the file already identified in context |
+| Commit the changes | تغییرات را کامیت کن | Run `git commit -m "Update project"` on the staged changes after confirmation |
+
+The recognizer also accepts fixed Arabic, Turkish and Chinese phrases.
+Unrecognized speech can still be inserted as dictation. Confirmation tokens
+are single-use and expire after one minute. Command logs record the action and
+its state. Ordinary dictation keeps speech in the draft.
+
+## Capture system audio
+
+Choose **System audio** in the composer, or save it as the default in
+**Audio input**. This captures the output of the machine running the DSH Host.
+Use a Host on the same computer when recording what you hear on that computer.
+The default microphone and previously configured input devices remain available.
+
+| Host | Capture method and requirements |
 |---|---|
-| Harness | DeepSeek Harness with the Web GUI (`0.2.x`) |
-| Key | A Google AI Studio key — <https://aistudio.google.com> → *Get API key* (free tier) |
-| Permission | Microphone access for the Harness page |
-| Network | The Host must reach `generativelanguage.googleapis.com` (a proxy configured for the Harness network layer is used automatically) |
+| macOS 14.4+ | Bundled Universal Core Audio Tap helper for Apple Silicon and Intel. Allow System Audio Recording when macOS prompts. It does not use a virtual audio driver or screen recording. |
+| Windows 10/11 | WASAPI loopback of the default multimedia output. Uses the bundled PowerShell/C# helper and the Windows PowerShell 5.1 execution policy. |
+| Linux | The default output monitor on PipeWire with PulseAudio compatibility or PulseAudio. The Host needs `pactl` and `parec` from the distribution's PulseAudio utilities. |
 
-## Install
+On macOS, the source and build script ship in the package. Xcode or the Command
+Line Tools are needed to rebuild the helper. The bundled build is ad-hoc signed.
+If the Host runs on a different device, **System audio** refers to that remote
+device's output.
 
-From npm, in the Harness profile:
+## Models and text quality
 
-```sh
-npm install dsh-voice-gemini
-```
+- **Default** is `gemini-3.5-transcribe-live`. Other listed Gemini models and a
+  custom model ID are available in settings.
+- **Automatic** picks the one-shot transcription model for short recordings.
+  It selects Flash for 30 seconds or longer or when glossary hints are present.
+  Translation and Meeting use the Flash text-generation path.
+- **Fallback model** retries eligible batch failures with a configured one-shot
+  model. Realtime can fall back if it fails before delivering any text.
+- **Words to spell** supplies names and technical terms to both transcription
+  paths. Live transcription passes the terms to Gemini's vocabulary setting.
+  **Add natural punctuation** requests punctuation and removes stray
+  spaces before punctuation in finished batch text.
+- **Noise gate** is opt-in. It requires roughly 300 ms of above-threshold sound
+  before sending a phrase and shows a count of the rejected 20 ms frames.
+  Adjust RMS sensitivity for your microphone and room. Auto-stop is separately
+  configurable. Meeting mode preserves the audio timeline.
 
-Then open **Plugins**, find **Voice input (Gemini)**, and enable it. For a
-package you are developing locally, use **Plugins → Add plugin** with the
-directory path instead.
+## Meeting notes
 
-After the first install, **reload the page once** so the browser loads the
-client bundle.
+Choose **Meeting** to record microphone or system audio for up to 20 minutes.
+After stopping, DSH displays the timestamped transcript. Choose **Summarize in
+DSH** to produce a structured summary using the active conversation's selected
+model. You can also choose **Choose file and summarize with DSH** to process a
+local audio or video file and generate notes in the same flow. File support
+depends on Chromium's available codecs. The file limit is 200 MiB and 20 minutes.
 
-## Configure
-
-1. **Settings → General → Voice input (Gemini) → Configure**.
-2. Paste the key, press **Save**. The badge turns from *No key* to *Ready*.
-3. Press **Test** to confirm the key can see the configured model.
-4. Optional: choose a model and a language, or add spelling hints such as
-   `DeepSeek Harness, Vazirmatn`.
-
-The composer microphone shows a small amber dot until a key is configured; the
-first click then opens the same key field inline.
-
-## Use
-
-1. Put the cursor where the dictation should go in the message box.
-2. Press the microphone.
-3. Speak. Press the red square to stop (or let the 120-second limit stop it).
-4. Edit the inserted text, then send as usual.
-
-`Esc` or switching away from the window cancels a recording. Switching
-conversation cancels too: a recording never inserts into another draft.
-
-## Models
-
-The default is `gemini-3.5-transcribe`, a transcription model: it is the
-cheapest per minute of audio and it kept Persian half-spaces best in testing.
-The settings row also offers:
-
-| Model | When to use it |
-|---|---|
-| `gemini-3.5-transcribe-live` | Default. Real-time model; same text as its sibling, about 1.5× slower because the recording must be streamed over the real-time protocol |
-| `gemini-3.5-transcribe` | Fastest one-shot model: a 25-second dictation returns in ~7 seconds |
-| `gemini-3.5-flash-lite` | A general model when the transcription model is rate-limited |
-| `gemini-3.5-flash` | Better with unusual names and mixed-language speech |
-| `gemini-3.8-flash` | Newest general model; subject to capacity spikes |
-| `gemini-flash-latest` | Follows whatever Google marks latest |
-
-`gemini-3.5-transcribe-live` answers only on the real-time WebSocket protocol
-(`bidiGenerateContent`); a plain `generateContent` request to it is refused by
-Google. The plugin therefore keeps one socket open per dictation, streams the
-microphone into it as 16 kHz PCM, and inserts every phrase the model returns.
-
-How it behaves: the plugin cuts the stream into segments itself, because the
-model's own detector only ends a turn on silence — with it, someone who never
-pauses would see text only after they stop. A segment ends after 320 ms of
-silence (a natural pause) or at a 7-second cap for unbroken speech, and the
-model answers that segment right away. Measured on a 17-second dictation with
-two pauses: the phrase for audio at 4.9 s reached the page at 4.9 s, three
-deltas arrived during the recording, and their assembly equalled the final text
-exactly.
-
-The one-shot models still wait for the finished recording, by design: they take
-the whole WAV and answer once.
-
-Any model id the key can use may be typed into the custom field.
-
-## Listening to system audio
-
-macOS does not expose what the speakers play as a recording device, and the
-Harness page (Electron) does not implement the screen-capture route, so a
-browser page cannot hear system audio by itself. The supported route is a
-loopback device:
-
-1. Install [BlackHole](https://github.com/ExistentialAudio/BlackHole) (`brew install blackhole-2ch`).
-2. In *Audio MIDI Setup*, create a **Multi-Output Device** that contains both
-   BlackHole and your speakers, so you still hear the audio.
-3. In the Harness, open **Settings → General → Voice input (Gemini) → Configure**
-   and choose **BlackHole** under *Audio input*.
-4. Press the microphone when you want it to listen. It is never always-on.
-
-The picker lists the device once BlackHole is installed; before that the row
-says what is missing.
-
-## Microphone permission
-
-The permission dialog appears **once per app launch**: the plugin keeps one
-microphone stream for the lifetime of the page and reuses it for every later
-recording, so pressing the microphone again does not ask. Closing the app,
-reloading the page, unplugging the device or changing *Audio input* releases
-the stream, and the next recording asks again.
-
-The same code path runs on macOS, Windows and Linux; only the wording of a
-blocked-permission message differs (System Settings on macOS, Privacy & security
-on Windows, the page's own permission on Linux).
+Audio is split at pauses, with a per-request cap. Timestamp ranges are based on
+the original recording. The summary includes decisions, actions, and open
+questions where the transcript supports them. **Download Markdown** saves the
+notes and transcript together. If summarization fails, the transcript stays
+available to download or retry.
 
 ## Privacy and data flow
 
-- Audio leaves your machine **once**, to Google, for the request you started.
-- Nothing is written to disk on the Harness side; the recording exists only in
-  memory for the length of one request.
-- The key is stored under `GEMINI_API_KEY` in the Harness credential store. It
-  is never sent to the page. A key already exported as `GEMINI_API_KEY` in the
-  environment is used without any configuration.
-- Turning the plugin off removes the microphone and the settings row; it does
-  not delete the stored key (remove it with **Remove** in the row, or from the
-  credential file).
-
-Limits: 120 seconds and 8 MiB per recording (both configurable in the row's
-configuration), mono 16 kHz PCM WAV after browser-side resampling.
-
-## How it works
-
-```
-browser: getUserMedia → MediaRecorder → decodeAudioData → 16 kHz mono WAV
-        → POST /api/voice-gemini/transcribe
-host:    credential lookup
-        ├─ one-shot model: POST models/<model>:generateContent (inline audio)
-        └─ real-time model: one WebSocket per dictation; each turn's phrase
-           comes back during the recording
-browser: inputActions.insertText(phrase, capturedSpan) — per phrase, while
-         speaking, for the real-time model; once at the end otherwise
-```
-
-Four authenticated routes on the Host under `/api/voice-gemini`: `status`,
-`transcribe`, `key`, and `test`. They are registered through
-`ctx.connection.fetch.register`, so they inherit the page's owner-only
-authentication and are unreachable without it.
+- The Gemini key stays in the Host's credential store. The browser sends
+  recording audio to the authenticated Host, which sends the audio to Gemini.
+- Native capture runs only for an active System Audio recording. It is stopped
+  by cancellation, conversation changes, lease expiration, and focus loss when using the composer shortcut.
+  Live microphone capture is released after each recording by default.
+- Meeting audio stays in memory while it is processed. A summary request sends
+  only the transcript to the provider selected in DSH, without the conversation
+  history or tools. Exporting Markdown writes the file you choose.
+- Ordinary dictation has a default cap of 120 seconds and 8 MiB per recording.
+  The same byte cap applies to each meeting segment.
 
 ## Development
 
 ```sh
-node --test tests/                       # host routes, validation, retry, prompt
+npm test
+sh native/macos/build.sh
 GEMINI_API_KEY=… node tests/live.mjs /path/to/16k-mono.wav [model]
+npm pack --dry-run --ignore-scripts
 ```
 
-`tests/` is not included in the published package.
-
-## Limitations
-
-- One recording at a time, and it needs an internet round trip; a 5-second
-  dictation takes roughly 5 seconds to transcribe on the free tier.
-- Transcription quality is the model's: unusual proper nouns may need the
-  spelling-hints field.
-- Firefox and Safari resample through the same path but were not exercised;
-  Chromium (the Harness desktop shell) is the supported browser.
+The automated tests use fake providers and do not send recordings or execute
+workspace voice commands. The live test makes a real network request and is
+opt-in. Review the DSH approval prompt and workspace before testing workflows
+that run commands or send messages.
 
 ## License
 
-MIT © 2026 Ali L Firozjaei. Gemini is a trademark of Google LLC; this project is
-not affiliated with or endorsed by Google.
+MIT © 2026 Ali L Firozjaei. Gemini is a trademark of Google LLC.
