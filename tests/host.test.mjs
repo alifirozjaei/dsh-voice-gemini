@@ -761,7 +761,7 @@ test('truncated model output never produces a voice command', async () => {
 	})
 })
 
-test('manual realtime finish drains a queued segment after the previous turn', async () => {
+test('a realtime turn reopens the stream as soon as it says anything', async () => {
 	const OriginalSocket = globalThis.WebSocket
 	const frames = []
 	let socket
@@ -793,22 +793,112 @@ test('manual realtime finish drains a queued segment after the previous turn', a
 		const session = await new LiveSession({
 			baseUrl: 'https://gemini.example', apiKey: 'secret', model: 'gemini-3.5-transcribe-live', manualSegments: true,
 		}).open()
+		const starts = () => frames.filter(frame => frame.realtimeInput?.activityStart).length
+		const audio = () => frames.filter(frame => frame.realtimeInput?.audio).length
 		const pcm = pcmFromWave(wave(0.5)).pcm
 		session.push(pcm)
 		session.endSegment()
+		// Audio spoken while the model answers waits for that turn.
 		session.push(pcm)
-		const finished = session.finish(3000)
-		const boundaries = () => frames.filter(frame => frame.realtimeInput?.activityEnd).length
-		assert.equal(boundaries(), 1)
+		assert.equal(starts(), 1)
+		assert.equal(audio(), 1)
+		// The first fragment of the answer reopens the stream, so a long
+		// dictation never falls a whole turn behind.
 		socket.message({ serverContent: { inputTranscription: { text: 'First phrase' } } })
-		assert.equal(boundaries(), 1)
+		assert.equal(starts(), 2)
+		assert.equal(audio(), 2)
+		// The same phrase arriving again in cumulative form is not appended twice.
+		socket.message({ serverContent: { inputTranscription: { text: 'First phrase and more' } } })
+		assert.equal(session.text, 'First phrase and more')
+		const finished = session.finish(3000)
 		socket.message({ serverContent: { turnComplete: true } })
-		assert.equal(boundaries(), 2)
+		assert.equal(await finished, 'First phrase and more')
+		assert.equal(session.takeDelta(), 'First phrase and more')
+	} finally { globalThis.WebSocket = OriginalSocket }
+})
+
+test('a silent turn releases the phrase that waited for it', async () => {
+	const OriginalSocket = globalThis.WebSocket
+	const frames = []
+	let socket
+	class QuietSocket extends EventTarget {
+		readyState = 1
+		bufferedAmount = 0
+
+		constructor() {
+			super()
+			socket = this
+			queueMicrotask(() => this.dispatchEvent(new Event('open')))
+		}
+
+		message(value) {
+			this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(value) }))
+		}
+
+		send(encoded) {
+			const frame = JSON.parse(encoded)
+			frames.push(frame)
+			if (frame.setup) queueMicrotask(() => this.message({ setupComplete: {} }))
+		}
+
+		close() { this.readyState = 3 }
+	}
+	globalThis.WebSocket = QuietSocket
+	try {
+		const session = await new LiveSession({
+			baseUrl: 'https://gemini.example', apiKey: 'secret', model: 'gemini-3.5-transcribe-live', manualSegments: true,
+		}).open()
+		const starts = () => frames.filter(frame => frame.realtimeInput?.activityStart).length
+		const pcm = pcmFromWave(wave(0.4)).pcm
+		session.push(pcm)
+		session.endSegment()
+		session.push(pcm)
+		assert.equal(starts(), 1)
+		// A turn with nothing to say (noise, a cough) closes without text and
+		// still releases the audio that arrived meanwhile.
 		socket.message({ serverContent: { turnComplete: true } })
+		assert.equal(starts(), 2)
+		const finished = session.finish(3000)
 		await new Promise(resolve => setImmediate(resolve))
-		assert.equal(session.text, 'First phrase')
-		socket.message({ serverContent: { inputTranscription: { text: 'Final phrase' } } })
-		assert.equal(await finished, 'First phrase Final phrase')
+		socket.message({ serverContent: { turnComplete: true } })
+		assert.equal(await finished, '')
+	} finally { globalThis.WebSocket = OriginalSocket }
+})
+
+test('a turn that never answers cannot wedge the stream', async () => {
+	const OriginalSocket = globalThis.WebSocket
+	const frames = []
+	class MuteSocket extends EventTarget {
+		readyState = 1
+		bufferedAmount = 0
+
+		constructor() {
+			super()
+			queueMicrotask(() => this.dispatchEvent(new Event('open')))
+		}
+
+		send(encoded) {
+			const frame = JSON.parse(encoded)
+			frames.push(frame)
+			if (frame.setup) queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ setupComplete: {} }) })))
+		}
+
+		close() { this.readyState = 3 }
+	}
+	globalThis.WebSocket = MuteSocket
+	try {
+		const session = await new LiveSession({
+			baseUrl: 'https://gemini.example', apiKey: 'secret', model: 'gemini-3.5-transcribe-live', manualSegments: true,
+		}).open()
+		const starts = () => frames.filter(frame => frame.realtimeInput?.activityStart).length
+		const pcm = pcmFromWave(wave(0.4)).pcm
+		session.push(pcm)
+		session.endSegment()
+		session.push(pcm)
+		assert.equal(starts(), 1)
+		await new Promise(resolve => setTimeout(resolve, 1100))
+		assert.equal(starts(), 2, 'the stall guard reopens the stream')
+		session.close()
 	} finally { globalThis.WebSocket = OriginalSocket }
 })
 
