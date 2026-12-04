@@ -1,6 +1,6 @@
 {
   "name": "dsh-voice-gemini",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Voice input for DeepSeek Harness with Gemini dictation and translation, voice commands, system audio capture, and timestamped meeting notes.",
   "type": "module",
   "main": "lib/index.js",
@@ -29,7 +29,7 @@
     "assets"
   ],
   "scripts": {
-    "test": "node --test tests/host.test.mjs tests/client-audio.test.mjs"
+    "test": "node --test tests/"
   },
   "license": "MIT",
   "author": "Ali L Firozjaei",

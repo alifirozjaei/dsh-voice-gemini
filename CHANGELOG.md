@@ -4,20 +4,79 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [2.1.0] — 2026-12-04
+
+### Changed
+
+- **The composer tool row is the microphone and one settings button again.**
+  The mode picker, the input picker and the translation toggle moved into a
+  quick-settings card that opens from beside the microphone, drawn in the same
+  style as the model dropdown in that row: the elevated surface, 34px rows, a
+  trailing check, Esc and outside-click to close, portalled so the docked
+  composer cannot clip it. The durable preferences — key, model, spoken
+  language, vocabulary hints, noise gate, fallback model, permission and
+  device list — stay in **Settings → General → Voice input**.
+- **Realtime dictation stays a phrase behind, not a turn behind.** A closed
+  segment is reopened the moment the model answers it instead of waiting for
+  `turnComplete`, and a segment that answers nothing (room noise, a cough)
+  releases the recording after 900 ms. The audio that arrived meanwhile is sent
+  immediately rather than queued behind the answer.
+- Microphone audio is now cut into 100 ms frames instead of 200 ms, and the
+  realtime session opens while the microphone wakes up, so the first phrase of
+  a dictation arrives sooner.
+- A spoken segment closes after 260 ms of silence (was 320 ms) and is capped at
+  5 seconds of unbroken speech (was 7), so continuous dictation shows text
+  sooner.
+- Translation is visible while the card is closed: the microphone is named
+  "Dictate and translate to <language>" and the settings button carries a small
+  brand dot, so nobody dictates expecting the spoken language and receives a
+  translation.
+
+### Fixed
+
+- Realtime fragments are merged defensively for every model: a cumulative frame
+  (the whole utterance sent again) is no longer appended a second time, and
+  interim text can no longer duplicate in the draft.
+- A turn that never answers no longer fails the whole dictation: the stall
+  guard reopens the stream, and only a closed socket ends the session.
+- Dropped the `audioWorklet` status flag the page cannot verify; the page now
+  probes AudioWorklet itself and falls back to the compatible recorder.
+- The quick-settings card closes when focus leaves it, keeps Arrow/Home/End
+  navigation, and exposes a valid menu tree: its heading and notes are
+  presentational, the status line is a live region, and the back button is a
+  menu item.
+- Re-picking the audio input that is already chosen no longer releases the held
+  microphone stream, which could have made the next dictation prompt for
+  permission again.
+- `npm test` discovers every suite, including the composer test.
+- A fresh installation listens in **Automatic**: the bundle patch, the Host
+  default and the settings row all keep `auto`, and a test now fails if the
+  published patch ever pins a single spoken language.
+
+### Added
 
 - Validate RIFF framing, sample alignment, and actual JSON body sizes before
   forwarding recordings. Preserve existing settings when their file cannot
   be read for an update.
-- Wait for realtime turn completion and recover cumulative transcript text
-  when a chunk response is lost. Preserve available text from interrupted
-  realtime sessions.
+- Recover cumulative transcript text when a chunk response is lost, and keep
+  the available text from an interrupted realtime session.
 - Prefer AudioWorklet for microphone capture. Retain the compatible recorder
   and select a batch model on Hosts without WebSocket support.
 - Release recording and shortcut resources on cancellation and disconnect.
   Clarify setup, privacy, compatibility, and troubleshooting in both guides.
+- Tests for the composer contract (two buttons in the row, card panes, mode,
+  input, translation, meeting, missing key) and for the realtime turn
+  contract (immediate reopen, silent turn, stall guard).
 
-## [2.0.0] — Unreleased
+### Documentation
+
+- Both guides describe the two-button composer row, the quick-settings card and
+  the new realtime timing.
+
+## [2.0.0] — 2026-12-04
+
+_Prepared as 2.0.0 and superseded by 2.1.0 before publication: the features
+below ship in 2.1.0._
 
 - **Translated dictation.** Save a target language and toggle translation in
   the composer. Gemini returns the translated text to the draft.

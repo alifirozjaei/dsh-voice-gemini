@@ -19,9 +19,10 @@ workspace commands and timestamped meeting notes.
    Add a [Google AI Studio API key](https://aistudio.google.com/apikey) and
    select **Test** to check model availability. A `GEMINI_API_KEY` environment
    variable on the Host is also supported.
-3. **Record.** Open a conversation, place the caret in the composer, select
-   **Dictation**, and press the microphone. Grant microphone access when
-   prompted. Press **Stop and transcribe** to finish.
+3. **Record.** Open a conversation, place the caret in the composer, and press
+   the microphone. Grant microphone access when prompted. Press **Stop and
+   transcribe** to finish. The mode, input and translation choices live behind
+   the **Voice settings** button beside it.
 
 Use DSH 0.2 with a Chromium-based browser or the DSH desktop app. The Host needs
 outbound access to Gemini. Batch transcription supports Node.js 20.3 or later.
@@ -32,6 +33,26 @@ fallback or the one-shot transcription model.
 When upgrading, restart the DSH Host and reload the client. If the toolbar slot
 is occupied by another voice plugin, its settings page can still open. To use
 this microphone in the composer, disable the competing slot provider.
+
+## Composer controls
+
+The composer tool row is two buttons: the microphone and **Voice settings**.
+Everything a dictation needs mid-conversation is in the card the second one
+opens, drawn in the same style as the model dropdown beside it:
+
+| Row | What it changes |
+|---|---|
+| **Mode** | Dictation, Voice command, or Meeting. |
+| **Input** | Microphone or system audio, on a Host that can capture it. |
+| **Translate to …** | Insert the translation instead of the transcription, and choose its language. |
+| **System-wide shortcut** | Arm or disarm the global key for this conversation. |
+| **Import a file and summarize** | Meeting mode only. |
+
+The card is transient: **Esc** closes it, clicking anywhere else closes it, and
+it never widens the composer. The durable preferences — key, model, spoken
+language, vocabulary hints, noise gate, fallback model, permission and device
+list — stay in **Settings → General → Voice input**, which remains the single
+place to configure the plugin.
 
 ## Recording modes
 
@@ -54,8 +75,9 @@ release F9 to finish. In toggle mode, press the shortcut again. The composer
 scope works while the composer has focus.
 
 For recording outside the DSH window, set **Shortcut scope → System-wide** and
-arm **System shortcut** in the conversation you want to use. The key is
-registered on the Host desktop. Disarm it from the toolbar when finished.
+arm **System-wide shortcut** in the voice settings card of the conversation you
+want to use. The key is registered on the Host desktop. Disarm it from the same
+card when finished.
 
 **Spoken text commands** recognizes standalone phrases such as *new line*,
 *comma*, and *send* during ordinary dictation. Persian examples are
@@ -82,8 +104,8 @@ can be inserted as ordinary text.
 ## System audio and global shortcuts
 
 **Microphone** uses the device attached to the browser. **System audio** uses
-the output of the machine running the DSH Host. The recording source can be
-changed per conversation in the toolbar or saved under **Audio input**.
+the output of the machine running the DSH Host. The recording source is picked
+per conversation in the **Voice settings** card or saved under **Audio input**.
 
 | Host | System audio | System-wide shortcut |
 |---|---|---|
@@ -98,7 +120,12 @@ using Xcode or the Command Line Tools.
 ## Model and audio settings
 
 - **Realtime.** The default model is `gemini-3.5-transcribe-live`. It receives
-  mono 16 kHz PCM and returns finalized phrases during recording. See the [Gemini Live transcription reference](https://aistudio.google.com/docs/live-api/live-transcribe).
+  mono 16 kHz PCM in 100 ms frames and returns a phrase as soon as that phrase
+  ends. The next phrase starts streaming the moment a phrase arrives, so a long
+  dictation stays a phrase behind instead of a turn behind, and a turn that
+  answers nothing (a cough, room noise) releases the microphone after 900 ms
+  rather than holding the recording. See the [Gemini Live transcription
+  reference](https://aistudio.google.com/docs/live-api/live-transcribe).
 - **Automatic.** Short recordings use `gemini-3.5-transcribe`. Recordings of
   30 seconds or longer and recordings with vocabulary hints use
   `gemini-3.6-flash`. Translation and meeting segments use the Flash model.
@@ -106,6 +133,10 @@ using Xcode or the Command Line Tools.
   If a live session fails before delivering text, the retained recording can
   be sent to that model. If text has already arrived, the available transcript
   is kept and the interruption is reported.
+- **Spoken language.** **Automatic** by default, on a fresh installation and
+  after the package is reinstalled: the model keeps whatever is spoken,
+  including mixed Persian/English dictation. Pin a language only when a short
+  or noisy recording is detected wrongly.
 - **Words to spell.** Enter names and technical terms in a comma-separated list.
   The live transcriber receives them as vocabulary hints.
 - **Noise gate and auto-stop.** The optional RMS gate suppresses low-level
@@ -118,8 +149,9 @@ using Xcode or the Command Line Tools.
 
 ## Meeting workflow
 
-Select **Meeting** and record a conversation, or choose **Choose file and
-summarize with DSH** to process a local media file. Audio is split into
+Choose **Meeting** under **Mode** in the **Voice settings** card and record a
+conversation, or pick **Import a file and summarize** there to process a local
+media file. Audio is split into
 timestamped segments of up to 30 seconds, using shorter limits when configured
 by the Host. Timestamps refer to positions in the captured or imported audio, including
 silence skipped during transcription.
