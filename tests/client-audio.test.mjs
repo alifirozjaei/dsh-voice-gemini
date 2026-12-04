@@ -56,3 +56,35 @@ test('meeting audio uses source offsets despite skipping silence and stays below
 	assert.equal(wav.length, slices[0].bytes.length + 44)
 	assert.equal(new DataView(wav.buffer).getUint32(40, true), slices[0].bytes.length)
 })
+
+test('AudioWorklet sends PCM16 and retains the partial frame when stopped', async () => {
+	const script = await readFile(new URL('../lib/capture-worklet.js', import.meta.url), 'utf8')
+	const events = []
+	let Capture
+	runInNewContext(script, {
+		AudioWorkletProcessor: class {
+			port = { postMessage: (event, transfers) => events.push({ event, transfers }) }
+		},
+		registerProcessor(name, implementation) {
+			assert.equal(name, 'dvg-pcm-capture')
+			Capture = implementation
+		},
+	})
+	const input = new Float32Array(3202)
+	input[3200] = 0.5
+	input[3201] = -0.5
+	const processor = new Capture()
+	assert.equal(processor.process([[input]]), true)
+	assert.equal(events.length, 1)
+	assert.equal(events[0].event.pcm.byteLength, 6400)
+	assert.equal(events[0].transfers[0], events[0].event.pcm.buffer)
+
+	processor.port.onmessage({ data: 'stop' })
+	assert.equal(events[1].event.pcm.byteLength, 4)
+	assert.equal(events[1].event.level, 0.5)
+	const tail = new DataView(events[1].event.pcm.buffer)
+	assert.equal(tail.getInt16(0, true), 16384)
+	assert.equal(tail.getInt16(2, true), -16384)
+	assert.equal(events[2].event.stopped, true)
+	assert.equal(processor.process([[input]]), false)
+})
