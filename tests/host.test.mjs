@@ -7,13 +7,29 @@
  * Gemini lives in tests/live.mjs and is opt-in.
  */
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { after, afterEach, test } from 'node:test'
 import {
 	apply, buildPrompt, cleanTranscript, decodeAudio, LiveSession, mergeTranscript, needsLive, parseWave, pcmFromWave, readSetting,
 } from '../lib/index.js'
+
+const testDirectory = await mkdtemp(join(tmpdir(), 'dvg-host-tests-'))
+const previousEnvironment = { DSH_HOME: process.env.DSH_HOME, GEMINI_API_KEY: process.env.GEMINI_API_KEY }
+process.env.DSH_HOME = testDirectory
+delete process.env.GEMINI_API_KEY
+const effects = []
+afterEach(() => {
+	for (const dispose of effects.splice(0).reverse()) dispose()
+})
+after(async () => {
+	for (const [name, value] of Object.entries(previousEnvironment)) {
+		if (value === undefined) delete process.env[name]
+		else process.env[name] = value
+	}
+	await rm(testDirectory, { recursive: true, force: true })
+})
 
 /** Build one mono PCM16 WAV of the given length. */
 function wave(seconds, rate = 16000) {
@@ -47,7 +63,7 @@ function harness({ stored = null, config = {}, connected = true, services = {} }
 			if (name === 'connection') return state.connected ? connection : undefined
 			return services[name]
 		},
-		effect(register) { const dispose = register(); return () => dispose() },
+		effect(register) { const dispose = register(); effects.push(dispose); return dispose },
 		// Cordis re-runs an injected callback once the service appears.
 		inject(names, callback) {
 			const ready = () => names.every(name => ctx.get(name) !== undefined)
@@ -325,8 +341,8 @@ test('a cold start registers the routes once the connection service appears', ()
 	const harnessed = harness({ stored: 'AIzaSTOREDKEY1234567890', connected: false })
 	assert.equal(harnessed.routes.size, 0, 'nothing may register before the service exists')
 	harnessed.connect()
-	assert.equal(harnessed.routes.size, 16)
-	for (const path of ['status', 'transcribe', 'key', 'test', 'device', 'prefs', 'live/start', 'live/chunk', 'live/finish', 'live/cancel', 'system/start', 'system/read', 'system/stop', 'command', 'meeting/summary', 'shortcut/listen']) {
+	assert.equal(harnessed.routes.size, 17)
+	for (const path of ['status', 'transcribe', 'key', 'test', 'device', 'prefs', 'live/start', 'live/chunk', 'live/finish', 'live/cancel', 'system/start', 'system/read', 'system/stop', 'command', 'meeting/summary', 'shortcut/listen', 'capture-worklet.js']) {
 		assert.equal(harnessed.routes.has(`/api/voice-gemini/${path}`), true, path)
 	}
 })
@@ -663,5 +679,163 @@ test('system-wide shortcuts require the explicit system preference', async () =>
 		const settings = await (await callRoute(routes, 'prefs', { shortcutMode: 'hold', shortcutScope: 'system' })).json()
 		assert.equal(settings.shortcutScope, 'system')
 		assert.equal(settings.shortcutMode, 'hold')
+	})
+})
+
+test('validates RIFF framing, declared byte rate and whole sample frames', () => {
+	for (const change of [
+		view => view.setUint32(4, view.byteLength, true),
+		view => view.setUint32(28, 64000, true),
+		view => view.setUint16(32, 4, true),
+		view => view.setUint32(40, 100000, true),
+		view => view.setUint16(20, 3, true),
+	]) {
+		const bytes = wave(0.1)
+		change(new DataView(bytes.buffer))
+		assert.equal(parseWave(bytes), null)
+	}
+	const truncated = wave(0.2).subarray(0, 100)
+	assert.equal(parseWave(truncated), null)
+})
+
+test('canonical microphone WAV is streamed without copying the sample buffer', () => {
+	const padded = new Uint8Array(32 + wave(0.1).length)
+	padded.set(wave(0.1), 32)
+	const output = pcmFromWave(padded.subarray(32))
+	assert.equal(output.pcm.buffer, padded.buffer)
+	assert.equal(output.pcm.byteOffset, 32 + 44)
+	assert.equal(output.seconds, 0.1)
+})
+
+test('key routes enforce UTF-8 byte caps and preserve the existing key on invalid input', async () => {
+	const { routes, state } = harness({ stored: 'original-key' })
+	for (const invalid of [{}, { value: null }, { value: ' \t ' }]) {
+		const response = await callRoute(routes, 'key', invalid)
+		assert.equal(response.status, 400)
+	}
+	const multibyte = await callRoute(routes, 'key', { value: 'é'.repeat(5000) })
+	assert.equal(multibyte.status, 413)
+	assert.equal(state.key, 'original-key')
+	assert.deepEqual(state.writes, [])
+})
+
+test('preserves unreadable preference data instead of replacing it on a settings write', async () => {
+	await withTemporaryPrefs(async () => {
+		const file = join(process.env.DSH_HOME, 'voice-gemini.json')
+		await writeFile(file, '{invalid')
+		const { routes } = harness()
+		assert.equal((await callRoute(routes, 'status')).status, 200)
+		const result = await callRoute(routes, 'prefs', { language: 'en' })
+		assert.equal(result.status, 409)
+		assert.equal(await readFile(file, 'utf8'), '{invalid')
+	})
+})
+
+test('a Node host without WebSocket transparently accepts a batch recording', async () => {
+	const original = globalThis.WebSocket
+	globalThis.WebSocket = undefined
+	try {
+		const { routes } = harness({ stored: 'test-key', config: { model: 'gemini-3.5-transcribe-live' } })
+		const status = await (await callRoute(routes, 'status')).json()
+		assert.equal(status.live, true)
+		assert.equal(status.realtimeAvailable, false)
+		await withFetch(async url => {
+			assert.match(String(url), /gemini-3\.5-transcribe:generateContent$/u)
+			return geminiAnswer('Batch result')
+		}, async () => {
+			const result = await (await callRoute(routes, 'transcribe', audioBody())).json()
+			assert.equal(result.text, 'Batch result')
+		})
+	} finally { globalThis.WebSocket = original }
+})
+
+test('truncated model output never produces a voice command', async () => {
+	const { routes } = harness({ stored: 'test-key' })
+	const partial = Response.json({
+		candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: 'commit changes' }] } }],
+	})
+	await withFetch(async () => partial, async () => {
+		const result = await callRoute(routes, 'transcribe', { ...audioBody(), mode: 'command', sessionId: 'test-session' })
+		assert.equal(result.status, 422)
+		assert.equal((await result.json()).code, 'incomplete')
+	})
+})
+
+test('manual realtime finish drains a queued segment after the previous turn', async () => {
+	const OriginalSocket = globalThis.WebSocket
+	const frames = []
+	let socket
+	class TurnSocket extends EventTarget {
+		readyState = 1
+		bufferedAmount = 0
+
+		constructor() {
+			super()
+			socket = this
+			queueMicrotask(() => this.dispatchEvent(new Event('open')))
+		}
+
+		message(value) {
+			const data = new TextEncoder().encode(JSON.stringify(value)).buffer
+			this.dispatchEvent(new MessageEvent('message', { data }))
+		}
+
+		send(encoded) {
+			const frame = JSON.parse(encoded)
+			frames.push(frame)
+			if (frame.setup) queueMicrotask(() => this.message({ setupComplete: {} }))
+		}
+
+		close() { this.readyState = 3 }
+	}
+	globalThis.WebSocket = TurnSocket
+	try {
+		const session = await new LiveSession({
+			baseUrl: 'https://gemini.example', apiKey: 'secret', model: 'gemini-3.5-transcribe-live', manualSegments: true,
+		}).open()
+		const pcm = pcmFromWave(wave(0.5)).pcm
+		session.push(pcm)
+		session.endSegment()
+		session.push(pcm)
+		const finished = session.finish(3000)
+		const boundaries = () => frames.filter(frame => frame.realtimeInput?.activityEnd).length
+		assert.equal(boundaries(), 1)
+		socket.message({ serverContent: { inputTranscription: { text: 'First phrase' } } })
+		assert.equal(boundaries(), 1)
+		socket.message({ serverContent: { turnComplete: true } })
+		assert.equal(boundaries(), 2)
+		socket.message({ serverContent: { turnComplete: true } })
+		await new Promise(resolve => setImmediate(resolve))
+		assert.equal(session.text, 'First phrase')
+		socket.message({ serverContent: { inputTranscription: { text: 'Final phrase' } } })
+		assert.equal(await finished, 'First phrase Final phrase')
+	} finally { globalThis.WebSocket = OriginalSocket }
+})
+
+test('the Host serves the packaged AudioWorklet with a JavaScript content type', async () => {
+	const { routes } = harness()
+	const response = await callRoute(routes, 'capture-worklet.js')
+	assert.equal(response.status, 200)
+	assert.match(response.headers.get('content-type'), /text\/javascript/u)
+	assert.match(await response.text(), /registerProcessor\('dvg-pcm-capture'/u)
+})
+
+test('transcript cleanup preserves line breaks and unmatched literal quotes', () => {
+	assert.equal(cleanTranscript('می\nخواهد'), 'می\nخواهد')
+	assert.equal(cleanTranscript('"A title ending in an apostrophe\''), '"A title ending in an apostrophe\'')
+	assert.equal(cleanTranscript('«سلام»'), 'سلام')
+})
+
+test('redacts the configured key from upstream diagnostics', async () => {
+	const stored = 'confidential-provider-key'
+	const { routes } = harness({ stored })
+	await withFetch(async () => Response.json({
+		error: { message: 'Upstream rejected the supplied token ' + stored },
+	}, { status: 400 }), async () => {
+		const response = await callRoute(routes, 'transcribe', audioBody())
+		assert.equal(response.status, 400)
+		const body = await response.text()
+		assert.match(body, /\[redacted\]/u)
+		assert.ok(!body.includes(stored))
 	})
 })
