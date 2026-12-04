@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] — Unreleased
+
+- **Translated dictation.** Save a target language and toggle translation in
+  the composer. Gemini returns the translated text to the draft.
+- **Voice commands.** Recognize fixed multilingual phrases and require
+  confirmation before running a workspace command or sending the draft.
+- **System audio.** Add macOS Core Audio Taps, Windows WASAPI loopback and
+  Linux PipeWire-Pulse/PulseAudio monitors to the microphone flow.
+- **Keyboard and text commands.** Add hold and toggle shortcuts in the DSH
+  composer, opt-in system-wide hotkeys, and spoken newline, comma and confirm-to-send actions.
+- **Text quality.** Add a configurable noise gate, an automatic model option,
+  one-shot fallback, and a punctuation preference.
+- **Meeting notes.** Transcribe recordings or local files in timestamped
+  segments and use the selected DSH model to generate a downloadable Markdown
+  summary and transcript.
+
 ## [1.7.0] — 2026-12-01
 
 ### Added

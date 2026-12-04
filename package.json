@@ -1,7 +1,7 @@
 {
   "name": "dsh-voice-gemini",
-  "version": "1.7.0",
-  "description": "Voice input for DeepSeek Harness powered by Google's Gemini API: a microphone in the composer that records, transcribes with a free AI Studio key, and inserts the text into the draft.",
+  "version": "2.0.0",
+  "description": "Voice input for DeepSeek Harness with Gemini dictation and translation, voice commands, system audio capture, and timestamped meeting notes.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
