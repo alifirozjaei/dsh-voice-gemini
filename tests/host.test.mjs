@@ -163,6 +163,27 @@ test('status route reports an unconfigured host', async () => {
 	assert.equal(answer.configured, false)
 	assert.equal(answer.model, 'gemini-3.5-transcribe')
 	assert.equal(answer.maxDurationSeconds, 120)
+	assert.equal(answer.language, 'auto')
+})
+
+test('a fresh installation listens in automatic, whatever is spoken', async () => {
+	await withTemporaryPrefs(async () => {
+		const { routes } = harness({ stored: 'AIzaFRESHKEY1234567890', config: { model: 'gemini-3.5-transcribe-live' } })
+		const answer = await (await callRoute(routes, 'status')).json()
+		assert.equal(answer.language, 'auto', 'the settings row starts on Automatic')
+		assert.equal(answer.live, true, 'the real-time model detects the language while it streams')
+		// The prompt must not name a language while the default is in force:
+		// naming one would make the model translate an unrequested dictation.
+		const prompt = buildPrompt(answer.language, '')
+		assert.match(prompt, /language that is spoken/u)
+		assert.doesNotMatch(prompt, /Write it in Persian|Write it in English/u)
+	})
+})
+
+test('the published bundle patch ships automatic as the spoken-language default', async () => {
+	const patch = await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+	assert.match(patch, /^\s*language: auto$/mu, 'installing the package must not pin a spoken language')
+	assert.match(patch, /^\s*targetLanguage: en$/mu, 'translation keeps English as its target default')
 })
 
 test('transcribe without a key answers 409 not-configured', async () => {
