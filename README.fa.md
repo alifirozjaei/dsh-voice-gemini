@@ -1,13 +1,11 @@
 # ورودی صدا برای DeepSeek Harness
 
 [![npm version](https://img.shields.io/npm/v/dsh-voice-gemini?style=flat-square)](https://www.npmjs.com/package/dsh-voice-gemini)
-[![npm downloads](https://img.shields.io/npm/dm/dsh-voice-gemini?style=flat-square)](https://www.npmjs.com/package/dsh-voice-gemini)
 [![license](https://img.shields.io/npm/l/dsh-voice-gemini?style=flat-square)](LICENSE)
 [![node](https://img.shields.io/node/v/dsh-voice-gemini?style=flat-square)](package.json)
 [![platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-4f46e5?style=flat-square)](#system-audio-and-global-shortcuts)
 [![DeepSeek Harness](https://img.shields.io/badge/DSH-0.2.x-0f1115?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
 [![changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-6b7280?style=flat-square)](CHANGELOG.md)
-[![English guide](https://img.shields.io/badge/English-README.md-2563eb?style=flat-square)](README.md)
 
 با `dsh-voice-gemini` می‌توانید در نوار پیام DSH صدا ضبط کنید و متن یا ترجمه را
 مستقیماً در پیش‌نویس بگذارید. فرمان صوتی با تأیید کاربر و ساخت یادداشت زمان‌دار

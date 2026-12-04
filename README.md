@@ -1,13 +1,11 @@
 # Voice input for DeepSeek Harness
 
 [![npm version](https://img.shields.io/npm/v/dsh-voice-gemini?style=flat-square)](https://www.npmjs.com/package/dsh-voice-gemini)
-[![npm downloads](https://img.shields.io/npm/dm/dsh-voice-gemini?style=flat-square)](https://www.npmjs.com/package/dsh-voice-gemini)
 [![license](https://img.shields.io/npm/l/dsh-voice-gemini?style=flat-square)](LICENSE)
 [![node](https://img.shields.io/node/v/dsh-voice-gemini?style=flat-square)](package.json)
 [![platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-4f46e5?style=flat-square)](#system-audio-and-global-shortcuts)
 [![DeepSeek Harness](https://img.shields.io/badge/DSH-0.2.x-0f1115?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
 [![changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-6b7280?style=flat-square)](CHANGELOG.md)
-[![راهنمای فارسی](https://img.shields.io/badge/%D8%B1%D8%A7%D9%87%D9%86%D9%85%D8%A7%DB%8C_%D9%81%D8%A7%D8%B1%D8%B3%DB%8C-8b5cf6?style=flat-square)](README.fa.md)
 
 Record from the DSH composer, transcribe or translate with your Gemini API key,
 and insert the result into your draft. The same toolbar supports confirmed
