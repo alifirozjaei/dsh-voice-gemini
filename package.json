@@ -28,6 +28,9 @@
     "LICENSE",
     "assets"
   ],
+  "scripts": {
+    "test": "node --test tests/host.test.mjs tests/client-audio.test.mjs"
+  },
   "license": "MIT",
   "author": "Ali L Firozjaei",
   "engines": {
