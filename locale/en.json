@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Voice input (Gemini)",
-    "description": "Adds a microphone to the composer that records a dictation, transcribes it with Google Gemini using your own free AI Studio key, and inserts the text into the draft. The key stays on the Host, never in the page."
+    "description": "Dictate or translate into the DeepSeek Harness composer, confirm supported voice commands, and turn recordings into timestamped meeting notes. Uses your Google AI Studio key on the DSH Host."
   }
 }

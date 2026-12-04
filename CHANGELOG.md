@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- Validate RIFF framing, sample alignment, and actual JSON body sizes before
+  forwarding recordings. Preserve existing settings when their file cannot
+  be read for an update.
+- Wait for realtime turn completion and recover cumulative transcript text
+  when a chunk response is lost. Preserve available text from interrupted
+  realtime sessions.
+- Prefer AudioWorklet for microphone capture. Retain the compatible recorder
+  and select a batch model on Hosts without WebSocket support.
+- Release recording and shortcut resources on cancellation and disconnect.
+  Clarify setup, privacy, compatibility, and troubleshooting in both guides.
+
 ## [2.0.0] — Unreleased
 
 - **Translated dictation.** Save a target language and toggle translation in
