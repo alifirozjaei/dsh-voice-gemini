@@ -18,6 +18,7 @@
   },
   "files": [
     "lib",
+    "native",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
