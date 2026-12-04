@@ -70,13 +70,13 @@ test('AudioWorklet sends PCM16 and retains the partial frame when stopped', asyn
 			Capture = implementation
 		},
 	})
-	const input = new Float32Array(3202)
-	input[3200] = 0.5
-	input[3201] = -0.5
+	const input = new Float32Array(1602)
+	input[1600] = 0.5
+	input[1601] = -0.5
 	const processor = new Capture()
 	assert.equal(processor.process([[input]]), true)
 	assert.equal(events.length, 1)
-	assert.equal(events[0].event.pcm.byteLength, 6400)
+	assert.equal(events[0].event.pcm.byteLength, 3200)
 	assert.equal(events[0].transfers[0], events[0].event.pcm.buffer)
 
 	processor.port.onmessage({ data: 'stop' })
