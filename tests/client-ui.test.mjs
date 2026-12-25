@@ -333,6 +333,16 @@ test('applying the bundle registers both seats once and inserts valid CSS', () =
 	assert.match(css, /\.dvg-menu \{/u)
 	assert.match(css, /\.dvg-mic \{/u)
 	assert.equal((css.match(/\{/gu) ?? []).length, (css.match(/\}/gu) ?? []).length, 'every CSS block is closed')
+	// Overrides that refine a base rule must come after it in the stylesheet: the
+	// per-row action button (32px) is a `.dvg-menu-item` (width: 100%) and would
+	// otherwise inherit the full width and break the Languages layout.
+	const at = selector => css.indexOf(selector)
+	const base = at('.dvg-menu-item {')
+	assert.ok(base > 0)
+	for (const override of ['.dvg-menu-row {', '.dvg-menu-action {', '.dvg-menu-item-progress {', '.dvg-menu-item-progress .dvg-menu-value {', '.dvg-menu-item-progress .dvg-menu-label {']) {
+		assert.ok(at(override) > base, `${override} must follow the base .dvg-menu-item rule`)
+	}
+	assert.ok(at('.dvg-menu-row > .dvg-menu-item:first-child {') > at('.dvg-menu-row {'))
 })
 
 test('the opened settings panel offers the engine choice, languages and a download control', () => {

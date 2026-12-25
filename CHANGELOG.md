@@ -66,6 +66,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The per-row Download/Remove buttons in the Languages pane were styled before
+  the base `.dvg-menu-item` rule, so the 32×34 px action button inherited
+  `width: 100%` and the rows fell apart. The row/text/progress/action rules now
+  follow the base menu rules they refine, with a stylesheet-order test.
 - The on-device worker keeps loaded models per worker and reloads them after a
   worker restart; a model in use cannot be removed mid-recording (`busy`).
 - PCM16 little-endian audio is converted to float32 and tinyasr word objects
