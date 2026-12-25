@@ -16,7 +16,7 @@ import { runInNewContext } from 'node:vm'
 const source = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
 const anchor = 'return module.exports;'
 assert.ok(source.includes(anchor))
-const instrumented = source.replace(anchor, 'return { VoiceMenu, VoiceActivity, composerLabels, apply: exports.apply };')
+const instrumented = source.replace(anchor, 'return { VoiceMenu, VoiceActivity, composerLabels, apply: exports.apply, __store: store };')
 
 /**
  * React stand-in: element records, hook slots, and a re-render on a setter.
@@ -30,6 +30,7 @@ function createHarness() {
 	let index = 0
 	let props = null
 	let component = null
+	let seeds = null
 
 	const setSlot = (slot, value) => {
 		const changed = !Object.is(slots[slot], value)
@@ -47,7 +48,11 @@ function createHarness() {
 		},
 		useState(initial) {
 			const slot = index++
-			if (!(slot in slots)) slots[slot] = typeof initial === 'function' ? initial() : initial
+			if (!(slot in slots)) {
+				slots[slot] = seeds !== null && Object.hasOwn(seeds, slot)
+					? seeds[slot]
+					: (typeof initial === 'function' ? initial() : initial)
+			}
 			return [slots[slot], value => setSlot(slot, typeof value === 'function' ? value(slots[slot]) : value)]
 		},
 		useRef(initial) {
@@ -70,10 +75,11 @@ function createHarness() {
 
 	return {
 		React,
-		render(nextComponent, nextProps) {
+		render(nextComponent, nextProps, initialSlots = null) {
 			component = nextComponent
 			props = nextProps
 			slots = []
+			seeds = initialSlots
 			return render()
 		},
 		latest() { return tree.element },
@@ -221,6 +227,9 @@ runInNewContext(instrumented, {
 	React: harness.React,
 });
 
+/** SettingsRow as registered by the bundle's apply, for the panel tests. */
+let settingsRow = null
+
 test('the idle composer row is the microphone and one settings button', () => {
 	const tree = harness.render(api.VoiceActivity, {
 		inputActions: {},
@@ -309,7 +318,8 @@ test('applying the bundle registers both seats once and inserts valid CSS', () =
 
 	// The settings row renders its header even before the Host has answered; it
 	// now names both engines.
-	const header = harness.render(registered[1].component, { form: null })
+	settingsRow = registered[1].component
+	const header = harness.render(settingsRow, { form: null })
 	let heading = ''
 	walk(header, node => {
 		if (node.props?.className === 'dvg-settings-title') heading = textOf(node)
@@ -323,6 +333,45 @@ test('applying the bundle registers both seats once and inserts valid CSS', () =
 	assert.match(css, /\.dvg-menu \{/u)
 	assert.match(css, /\.dvg-mic \{/u)
 	assert.equal((css.match(/\{/gu) ?? []).length, (css.match(/\}/gu) ?? []).length, 'every CSS block is closed')
+})
+
+test('the opened settings panel offers the engine choice, languages and a download control', () => {
+	const localStatus = {
+		ok: true, engine: 'local', baseReady: false, dir: '/home/u/.dsh/voice-gemini/models', licence: 'GPL-3.0-or-later',
+		models: [
+			{ id: 'fa', label: 'Persian', plugins: ['fa'], mb: 35.8, bytes: 35815690, enabled: true, downloaded: true, downloading: false, received: 0, total: 35815690, error: null },
+			{ id: 'en-ru-uk', label: 'English, Russian, Ukrainian', plugins: ['en', 'ru', 'uk'], mb: 33.4, bytes: 33400935, enabled: false, downloaded: false, downloading: true, received: 10485760, total: 33400935, error: null },
+		],
+		base: { vad: { present: false }, lid: { present: false }, wasm: { present: false } },
+	}
+	api.__store.value = { ...hostStatus, engine: 'local', localReady: false, localModels: ['fa'] }
+	try {
+		// SettingsRow hook slots: 4 permission, 5 open, 6 keyDraft, 7 note, 8 tone,
+		// 9 busy, 10 inputs, 11 localStatus.
+		const tree = harness.render(settingsRow, { form: null }, { 5: true, 11: localStatus })
+		let engineSelect = null
+		walk(tree, node => { if (node.props?.['aria-label'] === 'Transcription engine') engineSelect = node })
+		assert.ok(engineSelect !== null, 'the engine picker is in the opened panel')
+		assert.equal(engineSelect.props.value, 'local')
+		const options = []
+		walk(engineSelect, node => { if (node.type === 'option') options.push(textOf(node)) })
+		assert.deepEqual(options, ['Gemini (cloud, API key)', 'On-device (tinyasr)'])
+
+		const text = textOf(tree)
+		assert.match(text, /Persian · 35\.8 MB/u, 'each language family is listed with its size')
+		assert.match(text, /Downloaded · enabled/u)
+		assert.match(text, /Downloading 31%/u, 'an in-flight download shows its progress')
+		let boxes = 0
+		let remove = 0
+		walk(tree, node => {
+			if (node.type === 'input' && node.props?.type === 'checkbox' && String(node.props['aria-label']).startsWith('Enable ')) boxes++
+			if (node.type === 'button' && String(node.props?.title).startsWith('Delete this model')) remove++
+		})
+		assert.equal(boxes, 2, 'one checkbox per language family')
+		assert.equal(remove, 1, 'only a downloaded model offers Remove')
+	} finally {
+		api.__store.value = null
+	}
 })
 
 test('the quick-settings card offers mode, input and translation only', () => {
