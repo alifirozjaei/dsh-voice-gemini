@@ -63,10 +63,14 @@ opens, drawn in the same style as the model dropdown beside it:
 
 With **Engine → On-device**, the same card is also the quick manager for local
 transcription: **Languages** lists the families with their state (`35.8 MB ·
-Download`, `Downloading 42%`, `Enabled`, `Ready`) — tap to download or enable,
-tap an enabled family to stop using it, and **Remove a downloaded model…**
-deletes a file again. Every switch and download happens in place; the Settings
-panel shows the same list with error text and the folder path.
+Download`, `Enabled`, `Ready`). Every row carries its own button — a **download**
+arrow while the model is not on disk, a **bin** once it is downloaded (delete
+the file and stop using it) — and tapping the row downloads it, or toggles an
+installed family on and off. While a download runs the row shows a progress bar
+with the exact amount (`27% · 10.0 / 37.0 MB`) and the Languages cell on the
+card shows the percentage too; a downloading family cannot be removed until it
+finishes. The Settings panel shows the same list with error text and the folder
+path.
 
 The card is transient: **Esc** closes it, clicking anywhere else closes it, and
 it never widens the composer. The durable preferences — key, model, spoken

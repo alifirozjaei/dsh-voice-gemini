@@ -112,7 +112,7 @@ function textOf(element) {
 function rows(card) {
 	const found = []
 	walk(card, node => {
-		if (node.type === 'button' && node.props?.className === 'dvg-menu-item') found.push(node)
+		if (node.type === 'button' && String(node.props?.className ?? '').split(/\s+/u).includes('dvg-menu-item')) found.push(node)
 	})
 	return found
 }
@@ -133,8 +133,8 @@ function rowLabels(card) {
 /** Choice rows of a drilled pane, without its "back" row. */
 function options(card) {
 	return rows(card)
-		.filter(row => row.props['aria-label'] !== 'Back')
 		.map(row => ({ row, label: labelOf(row) }))
+		.filter(option => option.label !== '')
 }
 
 function optionLabels(card) {
@@ -431,26 +431,60 @@ test('the Languages pane downloads, enables, disables and removes on-device fami
 	harness.render(api.VoiceMenu, props)
 	const languagesCell = rows(harness.latest()).find(row => labelOf(row) === 'Languages')
 	assert.match(textOf(languagesCell), /2 enabled/, 'the root cell counts the enabled families (the downloading one included)')
+	assert.match(textOf(languagesCell), /27%/, 'and shows the running download percent')
 
 	languagesCell.props.onClick()
-	let opts = options(harness.latest())
-	assert.deepEqual(opts.map(option => option.label), ['Persian', 'English, Russian, Ukrainian', 'Japanese', 'Remove a downloaded model…'])
+	const opts = options(harness.latest())
+	assert.deepEqual(opts.map(option => option.label), ['Persian', 'English, Russian, Ukrainian', 'Japanese'])
 	assert.equal(opts[0].row.props['aria-checked'], true, 'an enabled family is checked')
 	assert.match(textOf(opts[0].row), /Enabled/)
 	assert.match(textOf(opts[1].row), /33\.4 MB · Download/, 'a missing family advertises its download')
-	assert.match(textOf(opts[2].row), /Downloading 27%/, 'a download in flight shows its progress')
-	assert.equal(opts[2].row.props.disabled, true, 'a downloading family cannot be toggled')
 
-	opts[0].row.props.onClick() // enabled + downloaded → disable
-	opts[1].row.props.onClick() // not downloaded → download
-	assert.deepEqual(calls, [['disable', 'fa'], ['download', 'en-ru-uk']])
+	// The downloading family shows a progress bar and the exact amount fetched.
+	const ja = opts[2].row
+	assert.equal(ja.props.disabled, true, 'a downloading family cannot be toggled')
+	assert.match(textOf(ja), /27% · 10\.0 \/ 37\.0 MB/, 'percent, megabytes received and the total')
+	let fill = null
+	walk(ja, node => { if (node.props?.className === 'dvg-menu-progress-fill') fill = node })
+	assert.ok(fill !== null, 'a progress bar is rendered under the name')
+	assert.equal(fill.props.style.width, '27%')
 
-	options(harness.latest()).find(option => option.label === 'Remove a downloaded model…').row.props.onClick()
-	const removable = options(harness.latest())
-	assert.deepEqual(removable.map(option => option.label), ['Persian'], 'only a downloaded (not downloading) family can be removed')
-	assert.match(textOf(removable[0].row), /Remove/)
-	removable[0].row.props.onClick()
-	assert.deepEqual(calls[2], ['remove', 'fa'])
+	// Each family carries its own action button: remove when downloaded, download otherwise.
+	const actions = rows(harness.latest()).filter(row => labelOf(row) === '' && row.props['aria-label'] !== 'Back')
+	assert.deepEqual(actions.map(row => row.props['aria-label']), ['Remove Persian from disk', 'Download English, Russian, Ukrainian'])
+	actions[0].props.onClick()
+	actions[1].props.onClick()
+	assert.deepEqual(calls, [['remove', 'fa'], ['download', 'en-ru-uk']])
+
+	// The main row toggles: an enabled, downloaded family is disabled; a missing one downloads.
+	opts[0].row.props.onClick()
+	opts[1].row.props.onClick()
+	assert.deepEqual(calls.slice(2), [['disable', 'fa'], ['download', 'en-ru-uk']])
+})
+
+test('an enabled but missing family offers an explicit download button', () => {
+	const calls = []
+	const local = {
+		ok: true, engine: 'local', dir: '/tmp/x', licence: 'GPL-3.0-or-later', baseReady: false,
+		models: [
+			{ id: 'fa', label: 'Persian', plugins: ['fa'], mb: 35.8, bytes: 35815690, enabled: true, downloaded: false, downloading: false, received: 0, total: 35815690, error: 'network failed' },
+		],
+	}
+	harness.render(api.VoiceMenu, menuProps({
+		engine: 'local',
+		status: { ...hostStatus, engine: 'local', localReady: false, language: 'auto' },
+		localStatus: local,
+		onLocalDownload: id => calls.push(['download', id]),
+		onLocalEnable: id => calls.push(['enable', id]),
+	}))
+	options(harness.latest()).find(option => option.label === 'Languages').row.props.onClick()
+	const fa = options(harness.latest()).find(option => option.label === 'Persian')
+	assert.match(textOf(fa.row), /Not downloaded — tap/, 'the row says what to do and the download button repeats it')
+	const buttons = rows(harness.latest()).filter(row => labelOf(row) === '' && row.props['aria-label'] === 'Download Persian')
+	assert.equal(buttons.length, 1)
+	buttons[0].props.onClick()
+	fa.row.props.onClick()
+	assert.deepEqual(calls, [['download', 'fa'], ['download', 'fa']])
 })
 
 test('drilling into a choice returns to the card with the new value', () => {
