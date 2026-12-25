@@ -56,9 +56,17 @@ opens, drawn in the same style as the model dropdown beside it:
 | **Engine** | Gemini (cloud, API key) or On-device (tinyasr, no key). |
 | **Mode** | Dictation, Voice command, or Meeting. |
 | **Input** | Microphone or system audio, on a Host that can capture it. |
+| **Languages** | On-device only: the language families — tap one to download and enable it, tap again to stop using it, or remove a downloaded model. |
 | **Translate to …** | Insert the translation instead of the transcription, and choose its language. |
 | **System-wide shortcut** | Arm or disarm the global key for this conversation. |
 | **Import a file and summarize** | Meeting mode only. |
+
+With **Engine → On-device**, the same card is also the quick manager for local
+transcription: **Languages** lists the families with their state (`35.8 MB ·
+Download`, `Downloading 42%`, `Enabled`, `Ready`) — tap to download or enable,
+tap an enabled family to stop using it, and **Remove a downloaded model…**
+deletes a file again. Every switch and download happens in place; the Settings
+panel shows the same list with error text and the folder path.
 
 The card is transient: **Esc** closes it, clicking anywhere else closes it, and
 it never widens the composer. The durable preferences — key, model, spoken
@@ -172,8 +180,10 @@ input** and the DSH Host transcribes on this computer: no API key, no request
 to Google. The engine is tinyasr running as WebAssembly in a Host worker
 thread; its audio input is the same 16 kHz PCM the Gemini path uses.
 
-- **Only the languages you enable are downloaded.** The settings panel lists
-  twelve language families that cover the plugin's spoken-language list —
+- **Only the languages you enable are downloaded.** Enable them from the
+  composer's **Voice settings → Engine → On-device → Languages** card, or from
+  the settings panel; both show the same list. Twelve language families cover
+  the plugin's spoken-language list —
   Persian; English, Russian, Ukrainian; Spanish, Italian, Portuguese; French,
   German; Arabic; Hindi, Marathi, Urdu; Chinese; Japanese; Korean; Dutch,
   Swedish, Norwegian, Danish, Icelandic, Afrikaans; Polish, Czech, Slovak;
@@ -189,7 +199,11 @@ thread; its audio input is the same 16 kHz PCM the Gemini path uses.
 - **Automatic language.** With **Spoken language → Automatic** the on-device
   language identifier chooses among the enabled languages — it needs the
   enabled models plus the 3.9 MB identifier. With a single enabled language it
-  is used directly. Pin a language to skip detection altogether.
+  is used directly. Pin a language to skip detection altogether. If the pinned
+  language is no longer covered by the enabled families (for example English is
+  enabled while Spoken language is Persian), the preference falls back to
+  **Automatic** so the next recording still runs; an explicitly chosen language
+  is always kept.
 - **Streaming.** Dictation uses the same live path as the Gemini realtime
   model: text is committed to the draft while you speak (when you pause or a
   phrase ends), and auto-stop, the noise gate and the 120-second limit apply as

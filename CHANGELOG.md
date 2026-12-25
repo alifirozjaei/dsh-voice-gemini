@@ -24,6 +24,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the panel shows download progress, errors and a Remove button, and the files
   are stored under `<DSH_HOME>/voice-gemini/models`. Every download is verified
   against a pinned SHA-256 digest.
+- **The composer card manages it too.** With **Engine → On-device**, the
+  **Voice settings** card gains a **Languages** cell showing how many families
+  are enabled; its pane lists the families with their state (`35.8 MB ·
+  Download`, `Downloading 42%`, `Enabled`, `Ready`). Tapping a family downloads
+  and enables it, tapping an enabled one stops using it, and **Remove a
+  downloaded model…** deletes the file again — all from the chat page, without
+  opening Settings. The panel in Settings keeps the same list with errors and
+  the folder path.
+- When changes to the on-device engine or its enabled families leave the pinned
+  **Spoken language** without its model, the preference falls back to
+  **Automatic** (detection among the enabled families); an explicitly chosen
+  language is always kept.
 - **Automatic or pinned language on the device.** Automatic uses the on-device
   `tinylid` identifier to pick among the enabled languages; a single enabled
   language needs no detection. `zh` is mapped to the model's `zh-Hans` code.

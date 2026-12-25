@@ -1113,3 +1113,33 @@ test('the local engine asks for a downloaded language instead of a Gemini key', 
 		assert.equal((await batch.json()).code, 'local-not-ready')
 	})
 })
+
+
+test('a pinned spoken language falls back to Automatic when its local family is not enabled', async () => {
+	await withTemporaryPrefs(async () => {
+		const { routes } = harness()
+		const local = await (await callRoute(routes, 'prefs', { engine: 'local', language: 'fa' })).json()
+		assert.equal(local.engine, 'local')
+		assert.equal(local.language, 'fa', 'an explicitly sent language is kept')
+
+		const enabled = await (await callRoute(routes, 'prefs', { localModels: ['en-ru-uk'] })).json()
+		assert.equal(enabled.language, 'auto', 'enabling a family that cannot speak Persian switches to Automatic')
+
+		const pinned = await (await callRoute(routes, 'prefs', { language: 'fa' })).json()
+		assert.equal(pinned.language, 'fa', 'pinning a language explicitly is always kept')
+
+		const covered = await (await callRoute(routes, 'prefs', { language: 'fa', localModels: ['fa'] })).json()
+		assert.equal(covered.language, 'fa', 'a pinned language with its family enabled stays pinned')
+
+		const removed = await (await callRoute(routes, 'prefs', { localModels: [] })).json()
+		assert.equal(removed.language, 'auto', 'removing the pinned family falls back to Automatic')
+
+		// Switching to the on-device engine does not disturb a Gemini pin when the family is enabled…
+		await callRoute(routes, 'prefs', { engine: 'gemini', language: 'fa', localModels: ['fa'] })
+		const switched = await (await callRoute(routes, 'prefs', { engine: 'local' })).json()
+		assert.equal(switched.language, 'fa')
+		// …and the Gemini engine never touches the language.
+		const gemini = await (await callRoute(routes, 'prefs', { engine: 'gemini', localModels: [] })).json()
+		assert.equal(gemini.language, 'fa')
+	})
+})

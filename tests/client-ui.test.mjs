@@ -402,11 +402,55 @@ test('the engine cell switches between Gemini and the on-device engine', () => {
 	assert.deepEqual(changes, ['local'])
 })
 
-test('the on-device engine hides Gemini-only rows', () => {
+test('the on-device engine hides Gemini-only rows and offers Languages', () => {
 	harness.render(api.VoiceMenu, menuProps({ engine: 'local', status: { ...hostStatus, engine: 'local', localReady: false } }))
-	assert.deepEqual(rowLabels(harness.latest()), ['Engine', 'Mode', 'Input'])
+	assert.deepEqual(rowLabels(harness.latest()), ['Engine', 'Mode', 'Input', 'Languages'])
 	harness.render(api.VoiceMenu, menuProps({ engine: 'local', translate: true, status: { ...hostStatus, engine: 'local', localReady: true } }))
-	assert.deepEqual(rowLabels(harness.latest()), ['Engine', 'Mode', 'Input'], 'translation and its target belong to Gemini')
+	assert.deepEqual(rowLabels(harness.latest()), ['Engine', 'Mode', 'Input', 'Languages'], 'translation and its target belong to Gemini')
+})
+
+test('the Languages pane downloads, enables, disables and removes on-device families', () => {
+	const calls = []
+	const local = {
+		ok: true, engine: 'local', dir: '/tmp/x', licence: 'GPL-3.0-or-later', baseReady: false,
+		models: [
+			{ id: 'fa', label: 'Persian', plugins: ['fa'], mb: 35.8, bytes: 35815690, enabled: true, downloaded: true, downloading: false, received: 0, total: 35815690, error: null },
+			{ id: 'en-ru-uk', label: 'English, Russian, Ukrainian', plugins: ['en', 'ru', 'uk'], mb: 33.4, bytes: 33400935, enabled: false, downloaded: false, downloading: false, received: 0, total: 33400935, error: null },
+			{ id: 'ja', label: 'Japanese', plugins: ['ja'], mb: 38.8, bytes: 38764152, enabled: true, downloaded: false, downloading: true, received: 10485760, total: 38764152, error: null },
+		],
+	}
+	const props = menuProps({
+		engine: 'local',
+		status: { ...hostStatus, engine: 'local', localReady: true, language: 'auto' },
+		localStatus: local,
+		onLocalDownload: id => calls.push(['download', id]),
+		onLocalEnable: id => calls.push(['enable', id]),
+		onLocalDisable: id => calls.push(['disable', id]),
+		onLocalRemove: id => calls.push(['remove', id]),
+	})
+	harness.render(api.VoiceMenu, props)
+	const languagesCell = rows(harness.latest()).find(row => labelOf(row) === 'Languages')
+	assert.match(textOf(languagesCell), /2 enabled/, 'the root cell counts the enabled families (the downloading one included)')
+
+	languagesCell.props.onClick()
+	let opts = options(harness.latest())
+	assert.deepEqual(opts.map(option => option.label), ['Persian', 'English, Russian, Ukrainian', 'Japanese', 'Remove a downloaded model…'])
+	assert.equal(opts[0].row.props['aria-checked'], true, 'an enabled family is checked')
+	assert.match(textOf(opts[0].row), /Enabled/)
+	assert.match(textOf(opts[1].row), /33\.4 MB · Download/, 'a missing family advertises its download')
+	assert.match(textOf(opts[2].row), /Downloading 27%/, 'a download in flight shows its progress')
+	assert.equal(opts[2].row.props.disabled, true, 'a downloading family cannot be toggled')
+
+	opts[0].row.props.onClick() // enabled + downloaded → disable
+	opts[1].row.props.onClick() // not downloaded → download
+	assert.deepEqual(calls, [['disable', 'fa'], ['download', 'en-ru-uk']])
+
+	options(harness.latest()).find(option => option.label === 'Remove a downloaded model…').row.props.onClick()
+	const removable = options(harness.latest())
+	assert.deepEqual(removable.map(option => option.label), ['Persian'], 'only a downloaded (not downloading) family can be removed')
+	assert.match(textOf(removable[0].row), /Remove/)
+	removable[0].row.props.onClick()
+	assert.deepEqual(calls[2], ['remove', 'fa'])
 })
 
 test('drilling into a choice returns to the card with the new value', () => {
