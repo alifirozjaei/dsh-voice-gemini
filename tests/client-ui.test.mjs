@@ -146,7 +146,10 @@ const LANGUAGES_COUNT = 19
 
 const hostStatus = {
 	ok: true,
-	api: 3,
+	api: 5,
+	engine: 'gemini',
+	localModels: [],
+	localReady: false,
 	configured: true,
 	model: 'gemini-3.5-transcribe-live',
 	live: true,
@@ -230,7 +233,7 @@ test('the idle composer row is the microphone and one settings button', () => {
 	assert.match(found[0].props.className, /dvg-mic/u)
 	// The store has not answered yet in this harness, so the button says so
 	// instead of claiming it can dictate.
-	assert.equal(found[0].props['aria-label'], 'Dictate — checking the Gemini key')
+	assert.equal(found[0].props['aria-label'], 'Dictate — checking the engine')
 	assert.match(found[1].props.className, /dvg-gear/u)
 	assert.equal(found[1].props['aria-haspopup'], 'menu')
 	assert.equal(found[1].props['aria-expanded'], false)
@@ -254,7 +257,7 @@ test('the idle composer row is the microphone and one settings button', () => {
 test('the microphone name states what a press will produce', () => {
 	assert.equal(
 		api.composerLabels({ status: null, mode: 'dictation', translate: false, modeLabel: 'Dictation', targetName: 'English' }).mic,
-		'Dictate — checking the Gemini key')
+		'Dictate — checking the engine')
 	assert.equal(
 		api.composerLabels({ status: { ok: false }, mode: 'dictation', translate: false, modeLabel: 'Dictation', targetName: 'English' }).mic,
 		'Dictate — the host is unreachable')
@@ -271,6 +274,21 @@ test('the microphone name states what a press will produce', () => {
 	})
 	assert.equal(meeting.mic, 'Start meeting', 'translation only applies to dictation')
 	assert.equal(meeting.menu, 'Voice settings')
+
+	// On-device engine: no Gemini key is needed, the model download decides readiness.
+	const localReady = api.composerLabels({
+		status: { ok: true, configured: false, engine: 'local', localReady: true }, mode: 'dictation', translate: false, modeLabel: 'Dictation', targetName: 'English',
+	})
+	assert.equal(localReady.mic, 'Start dictation — on-device')
+	assert.equal(localReady.menu, 'Voice settings — on-device')
+	const localMissing = api.composerLabels({
+		status: { ok: true, configured: true, engine: 'local', localReady: false }, mode: 'dictation', translate: false, modeLabel: 'Dictation', targetName: 'English',
+	})
+	assert.equal(localMissing.mic, 'On-device transcription is not set up')
+	const localTranslate = api.composerLabels({
+		status: { ok: true, engine: 'local', localReady: true }, mode: 'dictation', translate: true, modeLabel: 'Dictation', targetName: 'English',
+	})
+	assert.equal(localTranslate.mic, 'Start dictation — on-device', 'translation is a Gemini feature and does not mark the local microphone')
 })
 
 test('applying the bundle registers both seats once and inserts valid CSS', () => {
@@ -288,6 +306,18 @@ test('applying the bundle registers both seats once and inserts valid CSS', () =
 	assert.equal(typeof registered[0].component, 'function')
 	assert.equal(registered[0].component.name, 'VoiceActivity')
 	assert.equal(registered[1].component.name, 'SettingsRow')
+
+	// The settings row renders its header even before the Host has answered; it
+	// now names both engines.
+	const header = harness.render(registered[1].component, { form: null })
+	let heading = ''
+	walk(header, node => {
+		if (node.props?.className === 'dvg-settings-title') heading = textOf(node)
+	})
+	assert.equal(heading, 'Voice input (Gemini & on-device)')
+	let engineField = false
+	walk(header, node => { if (node.props?.['aria-label'] === 'Transcription engine') engineField = true })
+	assert.equal(engineField, false, 'the engine field lives in the opened panel')
 	assert.equal(appended.length, 1, 'one owned stylesheet, not one per render')
 	const css = appended[0].textContent
 	assert.match(css, /\.dvg-menu \{/u)
@@ -310,8 +340,24 @@ test('the quick-settings card offers mode, input and translation only', () => {
 	let status = 0
 	walk(card, node => { if (node.props?.role === 'status') status++ })
 	assert.equal(status, 1, 'the status line is a live region beside the menu')
-	assert.deepEqual(rowLabels(card), ['Mode', 'Input', 'Translate to English'])
+	assert.deepEqual(rowLabels(card), ['Engine', 'Mode', 'Input', 'Translate to English'])
 	assert.equal(card.props.style.visibility, 'hidden', 'placed after the first measure')
+})
+
+test('the engine cell switches between Gemini and the on-device engine', () => {
+	const changes = []
+	harness.render(api.VoiceMenu, menuProps({ onEngine: value => changes.push(value) }))
+	options(harness.latest()).find(option => option.label === 'Engine').row.props.onClick()
+	assert.deepEqual(optionLabels(harness.latest()), ['Gemini (cloud)', 'On-device (tinyasr)'])
+	options(harness.latest()).find(option => option.label === 'On-device (tinyasr)').row.props.onClick()
+	assert.deepEqual(changes, ['local'])
+})
+
+test('the on-device engine hides Gemini-only rows', () => {
+	harness.render(api.VoiceMenu, menuProps({ engine: 'local', status: { ...hostStatus, engine: 'local', localReady: false } }))
+	assert.deepEqual(rowLabels(harness.latest()), ['Engine', 'Mode', 'Input'])
+	harness.render(api.VoiceMenu, menuProps({ engine: 'local', translate: true, status: { ...hostStatus, engine: 'local', localReady: true } }))
+	assert.deepEqual(rowLabels(harness.latest()), ['Engine', 'Mode', 'Input'], 'translation and its target belong to Gemini')
 })
 
 test('drilling into a choice returns to the card with the new value', () => {
@@ -328,7 +374,7 @@ test('drilling into a choice returns to the card with the new value', () => {
 
 	options(harness.latest()).find(option => option.label === 'Meeting').row.props.onClick()
 	assert.deepEqual(changes, ['meeting'], 'the choice reaches the composer')
-	assert.equal(rowLabels(harness.latest())[0], 'Mode', 'and the card returns to its root')
+	assert.equal(rowLabels(harness.latest()).includes('Mode'), true, 'and the card returns to its root')
 })
 
 test('translation adds its target picker only when it is on', () => {
@@ -336,7 +382,7 @@ test('translation adds its target picker only when it is on', () => {
 	assert.equal(rowLabels(plain).includes('Translation language'), false)
 
 	const translated = harness.render(api.VoiceMenu, menuProps({ translate: true }))
-	assert.deepEqual(rowLabels(translated), ['Mode', 'Input', 'Translate to English', 'Translation language'])
+	assert.deepEqual(rowLabels(translated), ['Engine', 'Mode', 'Input', 'Translate to English', 'Translation language'])
 
 	const languageRow = rows(harness.latest()).find(row => labelOf(row) === 'Translation language')
 	languageRow.props.onClick()
@@ -348,7 +394,7 @@ test('translation adds its target picker only when it is on', () => {
 
 test('meeting mode swaps translation for the file import, and a missing key is offered', () => {
 	const meeting = harness.render(api.VoiceMenu, menuProps({ mode: 'meeting' }))
-	assert.deepEqual(rowLabels(meeting), ['Mode', 'Input', 'Import a file and summarize'])
+	assert.deepEqual(rowLabels(meeting), ['Engine', 'Mode', 'Input', 'Import a file and summarize'])
 
 	const unconfigured = harness.render(api.VoiceMenu, menuProps({ status: { ...hostStatus, configured: false } }))
 	assert.ok(rowLabels(unconfigured).includes('Add a Gemini key'))

@@ -4,6 +4,60 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] — 2026-12-25
+
+### Added
+
+- **On-device transcription with tinyasr.** A new **Engine** setting switches
+  between Gemini (cloud, API key) and **On-device (tinyasr)**, which runs the
+  tinyasr WebAssembly recogniser inside a Host worker thread. No API key is
+  needed, audio never leaves the machine, and the same live dictation path
+  streams text into the draft; Command and Meeting modes run through the batch
+  route on the device.
+- **Enable only the languages you need.** **Settings → General → Voice input**
+  lists twelve language families (31–39 MB each) covering the plugin's spoken
+  languages: Persian; English, Russian, Ukrainian; Spanish, Italian, Portuguese;
+  French, German; Arabic; Hindi, Marathi, Urdu; Chinese; Japanese; Korean;
+  Dutch, Swedish, Norwegian, Danish, Icelandic, Afrikaans; Polish, Czech,
+  Slovak; Turkish, Azerbaijani. Ticking a language downloads only its model
+  (once per family) plus the ~6.5 MB engine, Silero VAD and language-ID files;
+  the panel shows download progress, errors and a Remove button, and the files
+  are stored under `<DSH_HOME>/voice-gemini/models`. Every download is verified
+  against a pinned SHA-256 digest.
+- **Automatic or pinned language on the device.** Automatic uses the on-device
+  `tinylid` identifier to pick among the enabled languages; a single enabled
+  language needs no detection. `zh` is mapped to the model's `zh-Hans` code.
+- **Quick card.** The composer card gained an **Engine** row (Gemini /
+  On-device); translation rows are hidden while the on-device engine is active.
+  The new `/local/status`, `/local/download` and `/local/remove` routes, the
+  `/prefs` engine/localModels fields and the local `/live/*` and `/transcribe`
+  branches raise the Host API revision to 5.
+- Realtime translation now inserts each completed spoken phrase into the draft
+  while recording continues. Gemini Live transcribes the phrase and the
+  generation model translates it; Hosts without realtime WebSocket support
+  keep the existing translate-after-recording flow.
+
+### Changed
+
+- The plugin title is now **Voice input (Gemini & on-device)** in Settings, the
+  plugin market and both guides; package description, keywords and locale
+  metadata mention on-device transcription.
+- On-device models are fetched on demand from the upstream tinyasr release
+  (Hugging Face mirror first, pinned GitHub commit as fallback). tinyasr and
+  its models are GPL-3.0-or-later and are not part of this MIT package; the
+  guides explain the licence and where the files live.
+- The local engine covers the same spoken-language list as Gemini. Translation
+  needs Gemini (`local-no-translate`); spelling hints, prompt and model
+  settings apply to Gemini only.
+
+### Fixed
+
+- The on-device worker keeps loaded models per worker and reloads them after a
+  worker restart; a model in use cannot be removed mid-recording (`busy`).
+- PCM16 little-endian audio is converted to float32 and tinyasr word objects
+  are joined with the library's own spacing rule (`join` syllables, `\n`
+  paragraph breaks).
+
 ## [2.1.2] — 2026-12-04
 
 ### Documentation

@@ -7,13 +7,17 @@
  * Gemini lives in tests/live.mjs and is opt-in.
  */
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, test } from 'node:test'
 import {
 	apply, buildPrompt, cleanTranscript, decodeAudio, LiveSession, mergeTranscript, needsLive, parseWave, pcmFromWave, readSetting,
 } from '../lib/index.js'
+import {
+	TINYASR_BASE, TINYASR_MODELS, localPlan, modelForLanguage, planNeedsDetection, sanitizeLocalModels,
+} from '../lib/local-catalog.js'
+import { floatFromPcm16, joinWords, localReadiness } from '../lib/local-asr.js'
 
 const testDirectory = await mkdtemp(join(tmpdir(), 'dvg-host-tests-'))
 const previousEnvironment = { DSH_HOME: process.env.DSH_HOME, GEMINI_API_KEY: process.env.GEMINI_API_KEY }
@@ -362,8 +366,8 @@ test('a cold start registers the routes once the connection service appears', ()
 	const harnessed = harness({ stored: 'AIzaSTOREDKEY1234567890', connected: false })
 	assert.equal(harnessed.routes.size, 0, 'nothing may register before the service exists')
 	harnessed.connect()
-	assert.equal(harnessed.routes.size, 17)
-	for (const path of ['status', 'transcribe', 'key', 'test', 'device', 'prefs', 'live/start', 'live/chunk', 'live/finish', 'live/cancel', 'system/start', 'system/read', 'system/stop', 'command', 'meeting/summary', 'shortcut/listen', 'capture-worklet.js']) {
+	assert.equal(harnessed.routes.size, 20)
+	for (const path of ['status', 'transcribe', 'key', 'test', 'device', 'prefs', 'live/start', 'live/chunk', 'live/finish', 'live/cancel', 'system/start', 'system/read', 'system/stop', 'command', 'meeting/summary', 'shortcut/listen', 'capture-worklet.js', 'local/status', 'local/download', 'local/remove']) {
 		assert.equal(harnessed.routes.has(`/api/voice-gemini/${path}`), true, path)
 	}
 })
@@ -948,5 +952,164 @@ test('redacts the configured key from upstream diagnostics', async () => {
 		const body = await response.text()
 		assert.match(body, /\[redacted\]/u)
 		assert.ok(!body.includes(stored))
+	})
+})
+
+
+test('the on-device catalogue covers every listed language exactly once', () => {
+	const codes = TINYASR_MODELS.flatMap(model => model.plugins)
+	assert.equal(codes.length, 19, 'the catalogue offers the same 19 spoken languages as the settings row')
+	assert.equal(new Set(codes).size, codes.length, 'no language is offered by two models')
+	for (const model of TINYASR_MODELS) {
+		assert.match(model.sha256, /^[0-9a-f]{64}$/u, `${model.id}: a pinned SHA-256`)
+		assert.ok(model.bytes > 30_000_000 && model.bytes < 40_000_000, `${model.id}: a 30–40 MB model`)
+		assert.match(model.file, /\.tzf\.gz$/u)
+	}
+	for (const code of codes) {
+		const hit = modelForLanguage(code)
+		assert.ok(hit !== null, `${code} has a model`)
+		assert.equal(hit.code, hit.model.map[code])
+	}
+	assert.equal(modelForLanguage('zh').code, 'zh-Hans', 'Chinese is asked for with the model\'s own code')
+	assert.equal(modelForLanguage('xx'), null)
+})
+
+test('a local plan needs detection only when several languages are enabled', () => {
+	const fixed = localPlan({ language: 'fa', enabled: ['fa'], downloaded: ['fa'] })
+	assert.equal(fixed.kind, 'fixed')
+	assert.equal(fixed.model, 'fa')
+	assert.equal(fixed.code, 'fa')
+	assert.equal(localPlan({ language: 'auto', enabled: [], downloaded: [] }).reason, 'no-model')
+	assert.equal(localPlan({ language: 'fa', enabled: [], downloaded: [] }).reason, 'language-disabled')
+	assert.equal(localPlan({ language: 'fa', enabled: ['en-ru-uk'], downloaded: ['en-ru-uk'] }).reason, 'language-disabled')
+	assert.equal(localPlan({ language: 'fa', enabled: ['fa'], downloaded: [] }).reason, 'not-downloaded')
+
+	const auto = localPlan({ language: 'auto', enabled: ['fa', 'en-ru-uk'], downloaded: ['fa', 'en-ru-uk'] })
+	assert.equal(auto.kind, 'auto')
+	assert.deepEqual(auto.candidates, ['fa', 'en', 'ru', 'uk'])
+	assert.deepEqual(auto.byCode.en, { model: 'en-ru-uk', plugin: 'en' })
+	assert.equal(planNeedsDetection(auto), true)
+
+	const single = localPlan({ language: 'auto', enabled: ['fa'], downloaded: ['fa'] })
+	assert.equal(single.kind, 'fixed', 'one possible language needs no detector')
+	assert.equal(single.code, 'fa')
+	assert.equal(planNeedsDetection(single), false)
+
+	assert.deepEqual(sanitizeLocalModels(['fa', 'nope', 'fa', 7]), ['fa'])
+	assert.deepEqual(sanitizeLocalModels('fa'), [])
+})
+
+test('words join with spaces except joined syllables and newlines', () => {
+	assert.equal(joinWords([{ text: 'Hello,' }, { text: 'world' }]), 'Hello, world')
+	assert.equal(joinWords([{ text: 'سلام' }, { text: 'دنیا' }]), 'سلام دنیا')
+	assert.equal(joinWords([{ text: 'ស' }, { text: 'ូ', join: true }]), 'សូ')
+	assert.equal(joinWords([{ text: 'one' }, { text: '\n' }, { text: 'two' }]), 'one\ntwo')
+	assert.equal(joinWords([{ text: 'a' }, { text: 7 }, null, { text: 'b' }]), 'a b')
+	assert.equal(joinWords([]), '')
+})
+
+test('PCM16 little-endian bytes become float samples', () => {
+	const bytes = new Uint8Array(8)
+	new DataView(bytes.buffer).setInt16(0, -32768, true)
+	new DataView(bytes.buffer).setInt16(2, 16384, true)
+	const pcm = floatFromPcm16(bytes)
+	assert.equal(pcm.length, 4)
+	assert.equal(pcm[0], -1)
+	assert.equal(pcm[1], 0.5)
+	assert.equal(pcm[2], 0)
+})
+
+test('local readiness needs the engine, the VAD, the detector and the model file', async () => {
+	const dir = await mkdtemp(join(tmpdir(), 'dvg-local-ready-'))
+	const touch = async (name, bytes) => {
+		const file = join(dir, name)
+		await writeFile(file, '')
+		await truncate(file, bytes)
+	}
+	const fa = TINYASR_MODELS.find(model => model.id === 'fa')
+	const en = TINYASR_MODELS.find(model => model.id === 'en-ru-uk')
+	try {
+		assert.equal((await localReadiness(dir, { language: 'fa', enabled: ['fa'] })).ready, false, 'an empty store is not ready')
+		await touch(fa.file, fa.bytes)
+		assert.equal((await localReadiness(dir, { language: 'fa', enabled: ['fa'] })).ready, false, 'the model alone is not enough')
+		await touch(TINYASR_BASE.vad.file, TINYASR_BASE.vad.bytes)
+		await touch(TINYASR_BASE.wasm[0].file, TINYASR_BASE.wasm[0].bytes)
+		assert.equal((await localReadiness(dir, { language: 'fa', enabled: ['fa'] })).ready, true)
+		await touch(en.file, en.bytes)
+		assert.equal((await localReadiness(dir, { language: 'auto', enabled: ['fa', 'en-ru-uk'] })).ready, false,
+			'automatic across two models needs the language-ID model')
+		await touch(TINYASR_BASE.lid.file, TINYASR_BASE.lid.bytes)
+		assert.equal((await localReadiness(dir, { language: 'auto', enabled: ['fa', 'en-ru-uk'] })).ready, true)
+		// A file of the wrong size is not a usable model.
+		await truncate(join(dir, fa.file), fa.bytes - 1)
+		assert.equal((await localReadiness(dir, { language: 'fa', enabled: ['fa'] })).ready, false)
+	} finally {
+		await rm(dir, { recursive: true, force: true })
+	}
+})
+
+test('the engine and the enabled on-device models are saved, validated and reported', async () => {
+	await withTemporaryPrefs(async () => {
+		const { routes } = harness()
+		const badEngine = await callRoute(routes, 'prefs', { engine: 'cloud' })
+		assert.equal(badEngine.status, 400)
+		const badModel = await callRoute(routes, 'prefs', { localModels: ['not-a-model'] })
+		assert.equal(badModel.status, 400)
+		const notArray = await callRoute(routes, 'prefs', { localModels: 'fa' })
+		assert.equal(notArray.status, 400)
+
+		const saved = await (await callRoute(routes, 'prefs', { engine: 'local', localModels: ['fa', 'fa'] })).json()
+		assert.equal(saved.engine, 'local')
+		assert.deepEqual(saved.localModels, ['fa'])
+		assert.equal(saved.live, true, 'the on-device engine streams without a Gemini WebSocket')
+		assert.equal(saved.realtimeAvailable, true)
+		const later = await (await callRoute(routes, 'status')).json()
+		assert.equal(later.engine, 'local')
+		assert.deepEqual(later.localModels, ['fa'])
+		assert.equal(later.localReady, false, 'nothing is downloaded yet')
+	})
+})
+
+test('the on-device status lists the catalogue and refuses unknown model ids', async () => {
+	await withTemporaryPrefs(async () => {
+		const { routes } = harness()
+		const answer = await (await callRoute(routes, 'local/status')).json()
+		assert.equal(answer.ok, true)
+		assert.equal(answer.models.length, TINYASR_MODELS.length)
+		assert.equal(answer.models.find(model => model.id === 'fa').downloaded, false)
+		assert.equal(answer.models.find(model => model.id === 'fa').mb, 35.8)
+		assert.equal(answer.engine, 'gemini')
+		assert.match(answer.dir.replaceAll('\\', '/'), /voice-gemini\/models$/u)
+		assert.equal(answer.licence, 'GPL-3.0-or-later')
+		assert.equal(answer.baseReady, false)
+
+		const download = await callRoute(routes, 'local/download', { model: 'nope' })
+		assert.equal(download.status, 400)
+		const remove = await callRoute(routes, 'local/remove', { model: 'nope' })
+		assert.equal(remove.status, 400)
+	})
+})
+
+test('the local engine asks for a downloaded language instead of a Gemini key', async () => {
+	await withTemporaryPrefs(async () => {
+		const { routes } = harness()
+		await callRoute(routes, 'prefs', { engine: 'local', language: 'fa' })
+		const status = await (await callRoute(routes, 'status')).json()
+		assert.equal(status.configured, false, 'no Gemini key is involved')
+		assert.equal(status.localReady, false)
+
+		const start = await callRoute(routes, 'live/start', { streaming: true, model: 'gemini-3.5-transcribe-live' })
+		assert.equal(start.status, 409)
+		assert.equal((await start.json()).code, 'local-not-ready')
+
+		const translated = await callRoute(routes, 'transcribe', {
+			audioBase64: Buffer.from(wave(0.5)).toString('base64'), translate: true,
+		})
+		assert.equal(translated.status, 409)
+		assert.equal((await translated.json()).code, 'local-no-translate')
+
+		const batch = await callRoute(routes, 'transcribe', { audioBase64: Buffer.from(wave(0.5)).toString('base64') })
+		assert.equal(batch.status, 409)
+		assert.equal((await batch.json()).code, 'local-not-ready')
 	})
 })
